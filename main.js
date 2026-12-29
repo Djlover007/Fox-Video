@@ -37,7 +37,8 @@ function worker() {
   const w = wk = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Fox Video KI' });
   w.on('message', d => {
     if (d.ev === 'log') return log(d.data);
-    if (d.ev === 'tile') { cfg.tile = d.data; saveCfg(); return; }
+    if (d.ev === 'bad') { cfg.bad = Array.from(new Set((cfg.bad || []).concat(d.data))); saveCfg(); return; }
+    if (d.ev === 'switch') { log('Neuer Weg', d.data); gpu = Promise.resolve(d.data); hwInfo(d.data).then(h => emit('hw', h)); return; }
     if (d.ev) { if (d.ev === 'progress' && win) win.setProgressBar(d.data.pct / 100); return emit(d.ev, d.data); }
     const p = wait.get(d.id); if (!p) return; wait.delete(d.id);
     if (d.err) p.rej(Object.assign(new Error(d.err), { stopped: d.stopped })); else p.res(d.r);
@@ -48,7 +49,7 @@ function worker() {
 const ask = (m, a) => new Promise((res, rej) => { const id = ++seq, w = worker(); wait.set(id, { res, rej }); w.postMessage({ id, m, a }); });
 function ready() {
   if (gpu && wk) return gpu;
-  gpu = ask('init', { ffmpeg: FFMPEG, models: res('models'), noGpu: !!cfg.noGpu, limit: cfg.tile });
+  gpu = ask('init', { ffmpeg: FFMPEG, models: res('models'), foxki: path.join(res('bin'), process.platform === 'win32' ? 'foxki.exe' : 'foxki'), noGpu: !!cfg.noGpu, bad: cfg.bad || [] });
   gpu.then(r => log('Bereit', r), () => {});
   gpu.catch(() => { gpu = null; });
   return gpu;
@@ -62,6 +63,7 @@ async function safe(m, a) {
 }
 const cardName = async () => { try { const l = (await app.getGPUInfo('complete')).gpuDevice || []; return l.map(g => ({ 4098: 'AMD', 4318: 'NVIDIA', 32902: 'Intel' }[g.vendorId])).filter((x, i, y) => x && y.indexOf(x) === i).join(' / '); } catch (e) { return ''; } };
 
+async function hwInfo(r) { const g = r.dev !== 'cpu' && r.dev !== 'aus'; return { ai: r.dev !== 'aus', gpu: g, via: { vulkan: 'Vulkan', dml: 'DirectML' }[r.weg] || '', rate: r.rate, card: g ? r.name || (await cardName()) : '', errors: r.errors, noGpu: !!cfg.noGpu }; }
 const outDir = () => cfg.folder || (SMOKE ? path.join(DATA, 'out') : path.join(app.getPath('videos'), 'Fox Video'));
 function outFile(info, test) {
   const b = path.join(outDir(), path.parse(info.name).name.slice(0, 120) + (test ? ' (Test)' : ' (Fox Video)')); let f = b + '.mp4';
@@ -71,7 +73,7 @@ function outFile(info, test) {
 const mine = f => { if (!made.has(f)) throw new Error('Unbekannte Datei'); return f; };
 
 const api = {
-  async hw() { const r = await ready(); const g = r.dev !== 'cpu' && r.dev !== 'aus'; return { ai: r.dev !== 'aus', gpu: g, rate: r.rate, card: g ? await cardName() : '', errors: r.errors, noGpu: !!cfg.noGpu }; },
+  hw: async () => hwInfo(await ready()),
   async pick() { const r = await dialog.showOpenDialog(win, { title: 'Videos auswählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: VIDEO }, { name: 'Alle Dateien', extensions: ['*'] }] }); return { files: r.canceled ? [] : r.filePaths }; },
   async open(a) { return safe('open', () => ({ file: String(a.file) })); },
   async still(a) {
@@ -96,7 +98,7 @@ const api = {
   settings: () => ({ folder: outDir(), noGpu: !!cfg.noGpu, version: app.getVersion(), build: BUILD }),
   async folder() { const r = await dialog.showOpenDialog(win, { title: 'Speicherort wählen', properties: ['openDirectory', 'createDirectory'], defaultPath: outDir() }); if (!r.canceled) { cfg.folder = r.filePaths[0]; saveCfg(); } return { folder: outDir() }; },
   openFolder() { fs.mkdirSync(outDir(), { recursive: true }); return shell.openPath(outDir()).then(() => ({})); },
-  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; if (a.on) delete cfg.tile; saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
+  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; if (a.on) { delete cfg.tile; delete cfg.bad; } saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
   // ---- Update ----
   async updCheck() {
     if (!REPO) return { none: true };

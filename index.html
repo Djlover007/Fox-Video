@@ -108,7 +108,7 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
   <label class="r"><div><b>Grafikkarte benutzen</b><small id="sg"></small></div><input type="checkbox" id="gp"></label>
   <div class="r"><div><b>App-Update</b><small id="su"></small></div><button class="btn" id="up">Suchen</button></div>
   <div class="r"><div><b>Protokoll</b><small>Hilft bei der Fehlersuche. Kopieren und in den Chat einfügen.</small></div><button class="btn" id="lg">Kopieren</button></div>
-  <div class="r"><div><b>KI und Werkzeuge</b><small>Real-ESRGAN (Xintao Wang, BSD-3), ONNX Runtime (Microsoft, MIT) und FFmpeg (GPL). Alles läuft auf deinem PC, deine Videos werden nicht hochgeladen.</small></div></div>
+  <div class="r"><div><b>KI und Werkzeuge</b><small>Real-ESRGAN (Xintao Wang, BSD-3), ncnn (Tencent, BSD-3), ONNX Runtime (Microsoft, MIT) und FFmpeg (GPL). Alles läuft auf deinem PC, deine Videos werden nicht hochgeladen.</small></div></div>
   <button class="btn pri" id="dc" style="width:100%">Fertig</button></dialog>
 <div id="toast" role="status"></div>
 <script>
@@ -254,7 +254,7 @@ $('#test').onclick = async () => { stop = false; const i = cur.info, from = Math
 // ---------- Einstellungen ----------
 function showHw(h) {
   hw = h; if (!h.ai) opt.ai = 'aus'; $('#hw').textContent = !h.ai ? 'KI läuft auf diesem PC nicht, Filter gehen' : h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor (langsam)';
-  $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') : h.noGpu ? 'Ausgeschaltet. Mit Grafikkarte geht es viel schneller.' : 'Es wurde keine passende Grafikkarte gefunden. Ein neuer Treiber kann helfen.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
+  $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') + (h.via ? ' über ' + h.via : '') : h.noGpu ? 'Ausgeschaltet. Mit Grafikkarte geht es viel schneller.' : 'Läuft gerade nicht über die Grafikkarte. Aus- und wieder einschalten prüft neu, auch nach einem Treiber-Update.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
   if (h.ai && (!h.gpu || h.rate < 3e6) && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
 }
 let upd = '';
@@ -262,7 +262,7 @@ $('#set').onclick = async () => { const s = await fox.call('settings'); $('#sf')
 $('#dc').onclick = () => $('#dlg').close(); $('#cf').onclick = () => fox.call('folder').then(r => { $('#sf').textContent = r.folder; });
 $('#gp').onchange = async e => { const on = e.target.checked; $('#sg').textContent = 'Wird geprüft …'; hw = null; draw(); try { showHw(await fox.call('setGpu', { on })); } catch (x) { toast(msg(x)); e.target.checked = !on; showHw(await fox.call('hw')); } };
 $('#lg').onclick = () => fox.call('copyLog').then(() => { $('#lg').textContent = 'Kopiert'; setTimeout(() => { $('#lg').textContent = 'Kopieren'; }, 2000); });
-fox.on('note', toast);
+fox.on('note', toast); fox.on('hw', showHw);
 fox.on('upd', p => { $('#su').textContent = 'Wird geladen: ' + p + ' %'; });
 $('#up').onclick = async () => {
   const b = $('#up'); b.disabled = true;

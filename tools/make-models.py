@@ -64,10 +64,23 @@ def build(w, scale, half):
     return m
 
 
+def ncnn_bin(w, f):
+    """Gewichte fuer foxki (ncnn): Faltungen als fp16, Rest als fp32. Der Aufbau des Netzes steht in foxki.cpp."""
+    with open(f, 'wb') as o:
+        for i in sorted({int(k.split('.')[1]) for k in w}):
+            W, B = w['body.%d.weight' % i], w.get('body.%d.bias' % i)
+            if B is None:
+                o.write(W.astype('<f4').tobytes())
+            else:
+                h = W.astype('<f2').tobytes()
+                o.write((0x01306B47).to_bytes(4, 'little') + h + b'\0' * (-len(h) % 4) + B.astype('<f4').tobytes())
+
+
 gen, wdn, out = load(sys.argv[1]), load(sys.argv[2]), sys.argv[3]
 os.makedirs(out, exist_ok=True)
 for lvl, a in (('wenig', 0.0), ('mittel', .5), ('stark', 1.0)):
     w = {k: gen[k] * a + wdn[k] * (1 - a) for k in gen}
+    ncnn_bin(w, os.path.join(out, lvl + '.bin'))
     for s in (2, 4):
         for half in (True, False):
             f = os.path.join(out, '%s-x%d-%s.onnx' % (lvl, s, 'fp16' if half else 'fp32'))

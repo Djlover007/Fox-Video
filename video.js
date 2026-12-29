@@ -105,41 +105,73 @@ async function auto(i) {
 }
 
 // ---------------- KI ----------------
+/** KI ueber Vulkan: das Programm foxki rechnet, Bilder gehen ueber stdin/stdout. */
+class Vulkan {
+  constructor(exe, bin, w, h, scale, gpu) { Object.assign(this, { exe, bin, w, h, scale, gpu, kid: null, ki: -1, err: '' }); }
+  start(ki) {
+    this.release(); this.ki = ki; this.err = ''; this.need = this.w * this.h * 3 * this.scale * this.scale;
+    const k = this.kid = spawn(this.exe, [this.bin, this.w, this.h, this.scale, ki.toFixed(3), this.gpu].map(String), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    k.stdin.on('error', () => {}); k.stderr.on('data', d => { this.err = (this.err + d).slice(-1500); });
+    k.stdout.on('data', d => { const p = this.job; if (!p) return; d.copy(p.out, p.n); p.n += d.length; if (p.n >= this.need) { this.job = null; p.res(p.out); } });
+    const gone = m => { if (this.kid === k) this.kid = null; const p = this.job; if (p && p.k === k) { this.job = null; p.rej(new Error('Vulkan beendet (' + m + ') ' + this.err.split(/\r?\n/).filter(x => x && !/^\[\d/.test(x)).slice(-2).join(' '))); } };
+    k.on('error', e => gone(e.message)); k.on('close', (c, g) => gone(c === null ? g : '0x' + (c >>> 0).toString(16)));
+  }
+  run(buf, ki) { return new Promise((res, rej) => { if (!this.kid || this.ki !== ki) this.start(ki); this.job = { res, rej, k: this.kid, n: 0, out: Buffer.allocUnsafeSlow(this.need) }; this.kid.stdin.write(buf); }); }
+  release() { const k = this.kid; this.kid = null; if (k) { k.stdin.end(); const t = setTimeout(() => { try { k.kill('SIGKILL'); } catch (e) {} }, 3000); t.unref(); k.on('close', () => clearTimeout(t)); } }
+}
+// this.dev: 'cpu' = Prozessor, 'vk0' = Grafikkarte ueber Vulkan, 0 = Grafikkarte ueber DirectML
 class AI {
-  constructor(dir) { this.dir = dir; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.onStep = () => {}; this.slow = 0; }
+  constructor(dir, foxki) { this.dir = dir; this.foxki = foxki; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.onStep = () => {}; this.slow = 0; }
   get ort() { return this._o || (this._o = require('onnxruntime-node')); }
-  async session(level, scale, w, h, dev) {
-    dev = dev === undefined ? this.dev : dev; const cpu = dev === 'cpu', key = [level, scale, w, h, dev].join();
+  async session(level, scale, w, h) {
+    const dev = this.dev, cpu = dev === 'cpu', key = [level, scale, w, h, dev].join();
     if (this.cache.has(key)) return this.cache.get(key);
     await this.clear(); this.onSize(w * h); this.slow = -1;
-    const s = await this.ort.InferenceSession.create(path.join(this.dir, level + '-x' + scale + (cpu ? '-fp32' : '-fp16') + '.onnx'), {
-      executionProviders: [cpu ? 'cpu' : { name: 'dml', deviceId: dev }], freeDimensionOverrides: { h, w }, enableMemPattern: false, executionMode: 'sequential', graphOptimizationLevel: 'all', logSeverityLevel: 3
-    });
+    const s = String(dev).startsWith('vk') ? new Vulkan(this.foxki, path.join(this.dir, level + '.bin'), w, h, scale, dev.slice(2))
+      : await this.ort.InferenceSession.create(path.join(this.dir, level + '-x' + scale + (cpu ? '-fp32' : '-fp16') + '.onnx'), {
+        executionProviders: [cpu ? 'cpu' : { name: 'dml', deviceId: dev }], freeDimensionOverrides: { h, w }, enableMemPattern: false, executionMode: 'sequential', graphOptimizationLevel: 'all', logSeverityLevel: 3
+      });
     this.onStep('Modell geladen ' + key); this.cache.set(key, s); return s;
   }
   async clear() { for (const s of this.cache.values()) try { await s.release(); } catch (e) {} this.cache.clear(); }
-  /** Schnellste Grafikkarte suchen, sonst Prozessor. */
-  async init(noGpu, limit) {
-    const found = [], errors = [], small = limit && limit < 130000, W = small ? 240 : 480, H = small ? 136 : 270;
-    const time = async (dev, w, h) => {
-      const s = await this.session('mittel', 2, w, h, dev), a = Buffer.alloc(w * h * 3, 90), r = await this.exec(s, a, w, h, 1);
-      // Graues Bild muss grau bleiben: so fallen fehlerhafte Treiber auf
-      let sum = 0; for (let q = 0; q < r.length; q += 997) sum += r[q]; sum /= Math.ceil(r.length / 997); if (Math.abs(sum - 90) > 12) throw new Error('falsches Ergebnis (' + sum.toFixed(0) + ' statt 90)');
-      const n = dev === 'cpu' ? 1 : 4, t = process.hrtime.bigint(); for (let q = 0; q < n; q++) await this.exec(s, a, w, h, 1);
-      return w * h * n / (Number(process.hrtime.bigint() - t) / 1e9);
-    };
-    if (!noGpu && process.platform === 'win32') for (let d = 0; d < 4; d++) { try { found.push({ dev: d, rate: await time(d, W, H) }); } catch (e) { errors.push('GPU ' + d + ': ' + String(e.message || e).slice(0, 200)); await this.clear(); break; } }
-    if (!found.length) found.push({ dev: 'cpu', rate: await time('cpu', 160, 90) });
-    found.sort((a, b) => b.rate - a.rate); this.dev = found[0].dev; this.rate = found[0].rate; await this.clear();
+  /** Geraet belasten wie im echten Betrieb und Tempo messen. Wirft einen Fehler, wenn es nicht sauber laeuft. */
+  async test(dev) {
+    this.dev = dev; const cpu = dev === 'cpu', soft = !cpu && process.env.FOX_SOFTGPU, W = soft ? 96 : cpu ? 320 : 480, H = soft ? 54 : cpu ? 180 : 270, a = Buffer.alloc(W * H * 3, 90);
+    const grey = r => { let sum = 0, n = 0; for (let q = 0; q < r.length; q += 997) { sum += r[q]; n++; } sum /= n; if (!(Math.abs(sum - 90) < 12)) throw new Error('falsches Ergebnis (' + sum.toFixed(0) + ' statt 90)'); };
+    let s = await this.session('mittel', 2, W, H); grey(await this.exec(s, a, W, H, 1));
+    let n = 0; const t = process.hrtime.bigint(), sec = () => Number(process.hrtime.bigint() - t) / 1e9; do { await this.exec(s, a, W, H, 1); n++; } while (n < 200 && sec() < (cpu ? 0.5 : 1.5));
+    const rate = W * H * n / sec();
+    if (!cpu) { // auch das groessere Modell mit unruhigem Bild, daran ist DirectML auf manchen AMD-Karten haengen geblieben
+      s = await this.session('stark', 4, W, H); grey(await this.exec(s, a, W, H, 0.85)); const b = Buffer.alloc(a.length); for (let q = 0; q < b.length; q++) b[q] = (q * 7919 + (q >> 5) * 31) & 255;
+      const z = Date.now(); do await this.exec(s, b, W, H, 0.85); while (Date.now() - z < 2500);
+    }
+    await this.clear(); return rate;
+  }
+  /** weg: 'vulkan', 'dml' oder 'cpu' */
+  async init(weg) {
+    const found = [], errors = [];
+    if (weg === 'cpu') found.push({ dev: 'cpu', rate: await this.test('cpu') });
+    else if (weg === 'dml') {
+      if (process.platform !== 'win32') throw new Error('nur unter Windows');
+      for (let d = 0; d < 4; d++) try { found.push({ dev: d, rate: await this.test(d) }); } catch (e) { errors.push('GPU ' + d + ': ' + String(e.message || e).slice(0, 200)); break; }
+    } else {
+      const l = await new Promise((res, rej) => { const p = spawn(this.foxki, ['--list'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); let o = ''; p.stdout.on('data', d => { o += d; }); p.on('error', rej); p.on('close', c => (c ? rej(new Error('Vulkan geht nicht, Code 0x' + (c >>> 0).toString(16))) : res(o))); });
+      const g = l.split(/\r?\n/).map(x => x.split('|')).filter(x => x.length >= 5 && (+x[1] < 3 || process.env.FOX_SOFTGPU)).sort((a, b) => a[1] - b[1]);
+      // erst eigenstaendige, dann eingebaute Karten: die erste, die sauber laeuft
+      for (const x of g) try { found.push({ dev: 'vk' + x[0], rate: await this.test('vk' + x[0]), name: x[4].trim() }); break; } catch (e) { errors.push(x[4].trim() + ': ' + String(e.message || e).slice(0, 200)); await this.clear(); }
+    }
+    if (!found.length) throw new Error(errors.join(' / ') || 'keine Grafikkarte gefunden');
+    found.sort((a, b) => b.rate - a.rate); const f = found[0]; this.dev = f.dev; this.rate = f.rate;
     // Windows bricht den Grafiktreiber nach 2 Sekunden Rechenzeit am Stueck ab: Stuecke so waehlen, dass eins nur etwa 0,08 s dauert
-    this.maxPx = this.dev === 'cpu' ? 1000000 : Math.min(clamp(this.rate * 0.08, 30000, 1000000), limit || Infinity);
-    return { dev: this.dev, rate: this.rate, tile: Math.round(this.maxPx), found, errors };
+    this.maxPx = weg === 'cpu' ? 1000000 : clamp(this.rate * 0.08, 30000, 1000000);
+    return { weg, dev: f.dev, name: f.name || '', rate: Math.round(f.rate), tile: Math.round(this.maxPx), found, errors };
   }
   async exec(s, buf, w, h, ki) {
-    const t0 = Date.now();
-    const T = this.ort.Tensor, r = await s.run({ in: new T('uint8', buf, [1, h, w, 3]), ki: new T('float32', new Float32Array([ki]), [1]) });
+    const t0 = Date.now(); let d;
+    if (s instanceof Vulkan) d = await s.run(buf, ki);
+    else { const T = this.ort.Tensor; d = (await s.run({ in: new T('uint8', buf, [1, h, w, 3]), ki: new T('float32', new Float32Array([ki]), [1]) })).out.data; }
     this.slow = this.slow < 0 ? 0 : Date.now() - t0; // der erste Lauf zaehlt nicht, da wird noch uebersetzt
-    return r.out.data;
+    return d;
   }
   /** Ein Bild (rgb24) verbessern; grosse Bilder in Kacheln, damit der Grafikspeicher reicht. */
   async frame(src, p) {

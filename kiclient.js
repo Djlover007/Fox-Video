@@ -2,9 +2,9 @@
 // Startet den KI-Prozess und faengt Aussetzer der Grafikkarte ab: neu starten, kleinere Stuecke, selbes Bild nochmal.
 const { fork } = require('child_process');
 const path = require('path');
-const MIN = 30000, sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 class Client {
-  constructor(models, tell) { this.models = models; this.tell = tell || (() => {}); this.kid = null; this.seq = 0; this.wait = new Map(); this.dev = null; this.tile = 1e6; this.bad = 0; this.good = 0; this.px = 0; this.step = '-'; }
+  constructor(models, foxki, tell) { this.models = models; this.foxki = foxki; this.no = new Set(); this.weg = ''; this.tell = tell || (() => {}); this.kid = null; this.seq = 0; this.wait = new Map(); this.dev = null; this.tile = 1e6; this.bad = 0; this.good = 0; this.px = 0; this.step = '-'; }
   child() {
     if (this.kid) return this.kid;
     const k = this.kid = fork(path.join(__dirname, 'ki.js'), [], { serialization: 'advanced', windowsHide: true, execArgv: [], env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' }), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
@@ -25,33 +25,40 @@ class Client {
   kill() { const k = this.kid; this.kid = null; if (k) try { k.kill('SIGKILL'); } catch (e) {} }
   /** Abbrechen: nicht auf eine haengende Grafikkarte warten. */
   cancel() { for (const w of this.wait.values()) { clearTimeout(w.t); w.rej(Object.assign(new Error('Abgebrochen'), { cancel: true })); } this.wait.clear(); }
-  async init(noGpu, limit) {
-    const tries = noGpu ? [[true]] : [[false, limit], [false, 60000], [true]]; let err = '';
-    for (const [no, lim] of tries) {
-      try { const r = await this.ask('start', { models: this.models, noGpu: no, limit: lim }, 120000); this.dev = r.dev; this.tile = r.tile; if (err) r.errors.push(err); return r; }
-      catch (e) { err = e.message; this.tell('log', 'KI-Start fehlgeschlagen: ' + err + ' · Schritt ' + this.step + ' · Stück ' + this.px); this.kill(); }
-    }
-    this.dev = 'aus'; return { dev: 'aus', rate: 0, tile: 0, errors: [err] };
+  /** Besten Weg suchen: Vulkan, dann DirectML, dann Prozessor. bad: Wege, die auf diesem PC schon haengen geblieben sind. */
+  async init(noGpu, bad) {
+    (bad || []).forEach(x => this.no.add(x)); const errors = []; let r = null;
+    const test = async weg => {
+      try { return await this.ask('start', { models: this.models, foxki: this.foxki, weg }, 60000); }
+      catch (e) {
+        errors.push(weg + ': ' + e.message.slice(0, 250)); this.tell('log', 'Test ' + weg + ' fehlgeschlagen: ' + e.message.slice(0, 300) + ' · ' + this.step);
+        if (weg !== 'cpu' && /887A|Vulkan-Fehler|beendet|antwortet nicht/i.test(e.message)) { this.block(weg); await sleep(3000); }
+        return null;
+      } finally { this.kill(); }
+    };
+    if (!noGpu) for (const weg of ['vulkan', 'dml']) if (!r && !this.no.has(weg)) r = await test(weg);
+    if (!r || (r.rate < 400000 && !process.env.FOX_SOFTGPU)) { const c = await test('cpu'); if (c && (!r || c.rate > r.rate)) r = c; }
+    if (!r) r = { weg: 'aus', dev: 'aus', rate: 0, tile: 0, errors: [] };
+    r.errors = errors.concat(r.errors || []); this.dev = r.dev; this.weg = r.weg; this.tile = r.tile; this.bad = this.good = 0; return r;
   }
+  block(weg) { this.no.add(weg); this.tell('bad', weg); }
   async frame(buf, p) {
     if (this.dev === 'aus' || this.dev === null) throw new Error('Die KI läuft auf diesem PC nicht.');
     for (;;) {
       try {
-        if (!this.kid) await this.ask('start', { models: this.models, dev: this.dev, tile: this.tile }, 60000);
+        if (!this.kid) await this.ask('start', { models: this.models, foxki: this.foxki, dev: this.dev, tile: this.tile }, 60000);
         const r = await this.ask('frame', { buf, p }, this.dev === 'cpu' ? 600000 : 60000);
-        if (r.tile < this.tile) { this.tile = r.tile; this.tell('tile', Math.round(r.tile)); }
-        if (++this.good >= 50) this.bad = 0;
+        this.tile = r.tile; if (++this.good >= 200) this.bad = 0;
         return Buffer.from(r.buf.buffer, r.buf.byteOffset, r.buf.byteLength);
       } catch (e) {
         if (e.cancel) throw e;
         this.kill(); this.good = 0; this.bad++;
-        this.tell('log', 'Aussetzer ' + this.bad + ' (' + this.dev + ', Stück ' + Math.round(this.tile) + '): ' + e.message.slice(0, 200));
+        this.tell('log', 'Aussetzer ' + this.bad + ' (' + this.weg + ', Stück ' + Math.round(this.tile) + ', x' + p.scale + '): ' + e.message.slice(0, 200));
         if (this.dev === 'cpu') { if (this.bad > 2) throw new Error('Die KI konnte das Bild nicht berechnen: ' + e.message.slice(0, 160)); continue; }
-        if (this.tile <= MIN && this.bad > 5) { this.dev = 'cpu'; this.tile = 1e6; this.bad = 0; this.tell('note', 'Die Grafikkarte macht nicht mit. Es geht langsam mit dem Prozessor weiter.'); this.tell('log', 'Wechsel auf Prozessor'); continue; }
-        // hoechstens so gross wie das Stueck, das wirklich gerechnet wurde
-        this.tile = Math.max(MIN, Math.min(this.tile, this.px || this.tile) / 2); this.tell('tile', Math.round(this.tile));
-        this.tell('note', 'Die Grafikkarte hatte einen Aussetzer. Es geht gleich beim selben Bild weiter.');
-        await sleep(1500); // Windows braucht einen Moment, bis der Treiber wieder da ist
+        // Windows schaltet nach mehreren Aussetzern in einer Minute ganz ab: nur einmal nochmal versuchen, dann den naechsten Weg nehmen
+        await sleep(4000);
+        if (this.bad > 1) { this.block(this.weg); const r = await this.init(false); this.tell('switch', r); this.tell('note', r.dev === 'cpu' ? 'Die Grafikkarte macht nicht mit. Es geht mit dem Prozessor weiter.' : 'Die KI nutzt jetzt einen anderen Weg zur Grafikkarte.'); continue; }
+        this.tile = Math.max(30000, this.tile / 2); this.tell('note', 'Die Grafikkarte hatte einen Aussetzer. Es geht gleich beim selben Bild weiter.');
       }
     }
   }
