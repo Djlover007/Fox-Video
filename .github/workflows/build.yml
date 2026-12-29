@@ -17,10 +17,29 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: node build.js ${{ github.run_number }} ${{ github.repository }}
+      - name: Aktuelle Windows-Laufzeit neben die KI legen
+        shell: pwsh
+        run: |
+          $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
+          $dir = (Get-ChildItem "node_modules/onnxruntime-node/bin" -Recurse -Filter onnxruntime_binding.node | Where-Object { $_.FullName -match "win32.x64" } | Select-Object -First 1).DirectoryName
+          if (-not $crt -or -not $dir) { throw "Laufzeit nicht gefunden" }
+          Copy-Item "$($crt.FullName)\msvcp140*.dll","$($crt.FullName)\vcruntime140*.dll" $dir
+          Get-ChildItem $dir | ForEach-Object { Write-Host $_.Name $_.VersionInfo.FileVersion }
       - name: Windows-Installer bauen
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --win nsis --x64 --publish never
+      - name: Alte Windows-Laufzeit einsetzen (wie auf aelteren PCs)
+        shell: pwsh
+        run: |
+          $src = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\14.29*\x64\Microsoft.VC*.CRT" -Directory | Select-Object -First 1).FullName
+          if (-not $src) { Write-Host "::warning::Keine alte Laufzeit auf diesem Testrechner"; exit 0 }
+          foreach ($d in Get-ChildItem $src -Filter *.dll | Where-Object { $_.Name -match "^(msvcp140|vcruntime140)" }) {
+            $t = "C:\Windows\System32\$($d.Name)"
+            if (Test-Path $t) { takeown /f $t | Out-Null; icacls $t /grant "*S-1-5-32-544:F" | Out-Null; Move-Item $t "$t.bak" }
+            Copy-Item $d.FullName $t
+          }
+          Write-Host "System32 jetzt:" (Get-Item C:\Windows\System32\msvcp140.dll).VersionInfo.FileVersion
       - name: Selbsttest auf Windows
         shell: pwsh
         run: |

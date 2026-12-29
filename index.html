@@ -137,6 +137,7 @@ function draw() {
   $('#ctl').inert = lock; $('#drop').hidden = !!items.length; $('#tools').hidden = !i; $('#pos').disabled = !!running;
   document.querySelectorAll('.seg').forEach(s => s.querySelectorAll('button').forEach(b => {
     b.setAttribute('aria-pressed', String(opt[s.dataset.k]) === b.dataset.v);
+    if (s.dataset.k === 'ai') b.disabled = !!hw && !hw.ai && b.dataset.v !== 'aus';
     if (s.dataset.k === 'size' && i) b.disabled = b.dataset.v !== 'orig' && +b.dataset.v <= short(i) - 8;
   }));
   for (const k of ['ki', 'sharp'].concat(LIGHT)) { const e = $('#' + k); e.value = opt[k]; e.parentNode.querySelector('output').textContent = (LIGHT.includes(k) && opt[k] > 0 ? '+' : '') + opt[k]; }
@@ -252,9 +253,9 @@ $('#test').onclick = async () => { stop = false; const i = cur.info, from = Math
 
 // ---------- Einstellungen ----------
 function showHw(h) {
-  hw = h; $('#hw').textContent = h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor (langsam)';
+  hw = h; if (!h.ai) opt.ai = 'aus'; $('#hw').textContent = !h.ai ? 'KI läuft auf diesem PC nicht, Filter gehen' : h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor (langsam)';
   $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') : h.noGpu ? 'Ausgeschaltet. Mit Grafikkarte geht es viel schneller.' : 'Es wurde keine passende Grafikkarte gefunden. Ein neuer Treiber kann helfen.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
-  if ((!h.gpu || h.rate < 3e6) && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
+  if (h.ai && (!h.gpu || h.rate < 3e6) && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
 }
 let upd = '';
 $('#set').onclick = async () => { const s = await fox.call('settings'); $('#sf').textContent = s.folder; $('#gp').checked = !s.noGpu; if (!upd) $('#su').textContent = 'Version ' + s.build; $('#dlg').showModal(); };

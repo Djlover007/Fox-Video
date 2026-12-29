@@ -106,7 +106,7 @@ async function auto(i) {
 
 // ---------------- KI ----------------
 class AI {
-  constructor(dir) { this.dir = dir; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.slow = 0; }
+  constructor(dir) { this.dir = dir; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.onStep = () => {}; this.slow = 0; }
   get ort() { return this._o || (this._o = require('onnxruntime-node')); }
   async session(level, scale, w, h, dev) {
     dev = dev === undefined ? this.dev : dev; const cpu = dev === 'cpu', key = [level, scale, w, h, dev].join();
@@ -115,7 +115,7 @@ class AI {
     const s = await this.ort.InferenceSession.create(path.join(this.dir, level + '-x' + scale + (cpu ? '-fp32' : '-fp16') + '.onnx'), {
       executionProviders: [cpu ? 'cpu' : { name: 'dml', deviceId: dev }], freeDimensionOverrides: { h, w }, enableMemPattern: false, executionMode: 'sequential', graphOptimizationLevel: 'all', logSeverityLevel: 3
     });
-    this.cache.set(key, s); return s;
+    this.onStep('Modell geladen ' + key); this.cache.set(key, s); return s;
   }
   async clear() { for (const s of this.cache.values()) try { await s.release(); } catch (e) {} this.cache.clear(); }
   /** Schnellste Grafikkarte suchen, sonst Prozessor. */
@@ -186,7 +186,7 @@ async function still(i, o, t, ai, dir, tag) {
   if (last.key !== key) {
     const r = await run(['-loglevel', 'error'].concat(seek(t), ['-i', i.file], one, ['-vf', pre(i, p, true), '-f', 'rawvideo', '-']));
     if (r.out.length < p.iw * p.ih * 3) throw new Error('An dieser Stelle ist kein Bild.');
-    let raw = r.out; if (p.ai) { const z = Date.now(); raw = Buffer.from(await ai.frame(raw, p)); ms = Date.now() - z; }
+    let raw = r.out; if (p.ai) { if (!ai) throw new Error('Die KI läuft auf diesem PC nicht.'); const z = Date.now(); raw = Buffer.from(await ai.frame(raw, p)); ms = Date.now() - z; }
     last = { key, raw };
   }
   const s = p.ai ? p.scale : 1;
@@ -209,6 +209,7 @@ async function render(i, o, out, ai, onProgress, ctl) {
   const src = seek(from, len).concat(['-i', i.file]), kids = [], errs = {};
   const start = (n, args, io) => { const c = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y'].concat(args), { windowsHide: true, stdio: io }); kids.push(c); errs[n] = ''; c.stderr.on('data', d => { errs[n] = (errs[n] + d).slice(-8000); }); c.end = new Promise(r => { c.on('error', e => { errs[n] += e.message; r(-1); }); c.on('close', r); }); return c; };
   const kill = () => kids.forEach(k => { try { k.kill('SIGKILL'); if (k.stdout) k.stdout.destroy(); } catch (e) {} }); // ungelesene Ausgabe wuerde sonst das Ende blockieren
+  if (p.ai && !ai) throw new Error('Die KI läuft auf diesem PC nicht.');
   ctl.stop = () => { ctl.stopped = true; kill(); };
   if (ctl.stopped) throw new Stopped();
   fs.mkdirSync(path.dirname(out), { recursive: true });

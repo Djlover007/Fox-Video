@@ -16,7 +16,7 @@ module.exports = async x => {
     if (!process.env.FOX_CLIP) { const r = ff(['-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10:duration=8', '-f', 'lavfi', '-i', 'sine=d=8', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', f]); ok('ffmpeg startet', r.status === 0, r.stderr); }
     ff(['-f', 'lavfi', '-i', 'testsrc=size=90x160:rate=10:duration=0.5', '-c:v', 'libvpx', f2]);
     ok('Oberflaeche', await until('typeof showHw=="function"', 20000)); await sleep(1700); await shot('1-start');
-    ok('KI startet', await until('!!hw', 90000), JSON.stringify(await x.api.hw().catch(e => e.message)));
+    ok('KI startet', await until('!!hw', 90000), JSON.stringify(await x.api.hw().catch(e => e.message))); ok('KI laeuft wirklich', await ui('hw&&hw.ai')); await x.api.copyLog(); ok('Protokoll', true, require('electron').clipboard.readText());
     await ui('opt.size="orig";opt.ai="schnell";add([' + JSON.stringify(f) + ']);0'); ok('Vorschau', await until('!!(cur&&cur.seen)', 90000), await ui('$("#toast").textContent')); await sleep(400); await shot('2-vorschau');
     ok('Vorschau-Bild', await ui('$("#ia").naturalWidth===imgW&&$("#ib").naturalWidth===imgW&&imgW>0'));
     await ui('$("#zoom").click();0'); await sleep(200); await shot('3-zoom'); await ui('$("#zoom").click();0');

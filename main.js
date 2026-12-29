@@ -23,7 +23,7 @@ const cfgFile = path.join(DATA, 'einstellungen.json');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) || {}; } catch (e) {}
 const saveCfg = () => { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } catch (e) {} };
 
-let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false, lastPx = 0, stopped = false, cpuOnly = false;
+let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false, lastPx = 0, lastStep = '', stopped = false, cpuOnly = false;
 const wait = new Map(), made = new Set();
 const emit = (n, d) => { if (win && !win.isDestroyed()) win.webContents.send('ev', n, d); };
 
@@ -37,11 +37,12 @@ function worker() {
   const w = wk = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Fox Video KI' });
   w.on('message', d => {
     if (d.ev === 'size') { lastPx = d.data; return; }
+    if (d.ev === 'step') { lastStep = d.data; return; }
     if (d.ev) { if (d.ev === 'progress' && win) win.setProgressBar(d.data.pct / 100); return emit(d.ev, d.data); }
     const p = wait.get(d.id); if (!p) return; wait.delete(d.id);
     if (d.err) p.rej(Object.assign(new Error(d.err), { stopped: d.stopped })); else p.res(d.r);
   });
-  w.on('exit', c => { if (wk === w) log('Rechenprozess beendet, Code', '0x' + (c >>> 0).toString(16), 'Stueck', lastPx, 'offen', wait.size); if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(Object.assign(new Error('Der Rechenprozess ist abgestürzt.'), { crash: true }))); });
+  w.on('exit', c => { if (wk === w) log('Rechenprozess beendet, Code', '0x' + (c >>> 0).toString(16), 'Schritt', lastStep || '-', 'Stueck', lastPx, 'offen', wait.size); if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(Object.assign(new Error('Der Rechenprozess ist abgestürzt.'), { crash: true }))); });
   return w;
 }
 const ask = (m, a) => new Promise((res, rej) => { const id = ++seq, w = worker(); wait.set(id, { res, rej }); w.postMessage({ id, m, a }); });
@@ -49,7 +50,9 @@ const ask = (m, a) => new Promise((res, rej) => { const id = ++seq, w = worker()
 function ready() {
   if (gpu && wk) return gpu;
   const a = (no, limit) => ({ ffmpeg: FFMPEG, models: res('models'), noGpu: no, limit });
-  gpu = ask('init', a(!!cfg.noGpu || cpuOnly, cfg.tile)).catch(() => ask('init', a(false, 60000))).catch(e => ask('init', a(true)).then(r => Object.assign(r, { errors: [e.message] })));
+  gpu = ask('init', a(!!cfg.noGpu || cpuOnly, cfg.tile)).catch(() => ask('init', a(false, 60000))).catch(e => ask('init', a(true)).then(r => Object.assign(r, { errors: [e.message] })))
+    // KI laeuft gar nicht: Filter, Licht und Farben sollen trotzdem gehen
+    .catch(e => ask('init', { ffmpeg: FFMPEG, off: true }).then(r => Object.assign(r, { errors: [e.message] })));
   gpu.then(r => log('Bereit', r), () => {});
   gpu.catch(() => { gpu = null; });
   return gpu;
@@ -60,6 +63,7 @@ async function safe(m, a) {
     const r = await ready();
     try { return await ask(m, a(n)); } catch (e) {
       if (!e.crash || stopped || n > 7) throw e;
+      if (r.dev === 'aus') throw e;
       if (r.dev === 'cpu') { if (n > 1) throw e; continue; }
       cfg.tile = Math.floor(Math.min(lastPx || 1e6, r.tile || 1e6) / 2);
       if (cfg.tile < 12000) { cfg.tile = 60000; cpuOnly = true; }
@@ -79,7 +83,7 @@ function outFile(info, test) {
 const mine = f => { if (!made.has(f)) throw new Error('Unbekannte Datei'); return f; };
 
 const api = {
-  async hw() { const r = await ready(); return { gpu: r.dev !== 'cpu', rate: r.rate, card: r.dev === 'cpu' ? '' : await cardName(), errors: r.errors, noGpu: !!cfg.noGpu }; },
+  async hw() { const r = await ready(); const g = r.dev !== 'cpu' && r.dev !== 'aus'; return { ai: r.dev !== 'aus', gpu: g, rate: r.rate, card: g ? await cardName() : '', errors: r.errors, noGpu: !!cfg.noGpu }; },
   async pick() { const r = await dialog.showOpenDialog(win, { title: 'Videos auswählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: VIDEO }, { name: 'Alle Dateien', extensions: ['*'] }] }); return { files: r.canceled ? [] : r.filePaths }; },
   async open(a) { return safe('open', () => ({ file: String(a.file) })); },
   async still(a) {
@@ -94,7 +98,10 @@ const api = {
       busy--; powerSaveBlocker.stop(b); if (win) win.setProgressBar(-1); }
   },
   stop() { stopped = true; return ask('stop'); },
-  copyLog() { let t = ''; try { t = fs.readFileSync(logFile, 'utf8').slice(-12000); } catch (e) {} clipboard.writeText('Fox Video ' + app.getVersion() + ' · Windows ' + os.release() + ' · ' + (os.cpus()[0] || {}).model + '\n' + t); return {}; },
+  async copyLog() {
+    const ps = "(Get-Item $env:SystemRoot\\System32\\msvcp140.dll).VersionInfo.FileVersion; (Get-CimInstance Win32_VideoController | % { $_.Name + ' ' + $_.DriverVersion }) -join ', '";
+    const sys = process.platform !== 'win32' ? '' : await new Promise(r => require('child_process').execFile('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 15000 }, (e, o) => r(String(o || e).trim().replace(/\s*\r?\n\s*/g, ' · '))));
+    let t = ''; try { t = fs.readFileSync(logFile, 'utf8').slice(-12000); } catch (e) {} clipboard.writeText('Fox Video ' + app.getVersion() + ' · Windows ' + os.release() + ' · ' + String((os.cpus()[0] || {}).model).trim() + '\nLaufzeit und Grafik: ' + sys + '\n' + t); return {}; },
   play: a => shell.openPath(mine(a.file)).then(() => ({})),
   show(a) { shell.showItemInFolder(mine(a.file)); return {}; },
   notify(a) { if (win && !win.isFocused() && Notification.isSupported()) { const n = new Notification({ title: 'Fox Video', body: String(a.text), icon: path.join(__dirname, 'icon.png') }); n.on('click', () => { win.show(); win.focus(); }); n.show(); } return {}; },
