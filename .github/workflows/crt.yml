@@ -20,12 +20,13 @@ jobs:
             Get-ChildItem $env:TEMP -Filter "foxsmoke-*" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath "dist/win-unpacked/Fox Video.exe" -PassThru; $null = $p.Handle
             if (-not $p.WaitForExit(120000)) { Stop-Process -Name "Fox Video" -Force -ErrorAction SilentlyContinue; Write-Host "Zeit abgelaufen" }
-            if (Test-Path $env:FOX_SMOKE) { Get-Content $env:FOX_SMOKE -Encoding utf8 | Select-String "KI startet|FEHL|GUT" }
+            if (Test-Path $env:FOX_SMOKE) { Get-Content $env:FOX_SMOKE -Encoding utf8 | Select-String "KI startet|FEHL|GUT" -NoEmphasis }
             Get-ChildItem $env:TEMP -Filter "foxsmoke-*" | ForEach-Object { Get-Content "$($_.FullName)\protokoll.txt" -ErrorAction SilentlyContinue | Select-Object -First 5 }
           }
           Write-Host "System32:" (Get-Item C:\Windows\System32\msvcp140.dll).VersionInfo.FileVersion
-          nuget install Microsoft.VCRTForwarders.140 -OutputDirectory p -Source https://api.nuget.org/v3/index.json | Out-Null
-          $old = Get-ChildItem p -Recurse -Filter msvcp140.dll | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          $all = Get-ChildItem "C:\hostedtoolcache","C:\Program Files","C:\Program Files (x86)","C:\Android" -Recurse -Filter msvcp140.dll -ErrorAction SilentlyContinue | Where-Object { $b=[IO.File]::ReadAllBytes($_.FullName); $o=[BitConverter]::ToInt32($b,60); [BitConverter]::ToUInt16($b,$o+4) -eq 0x8664 -and (Test-Path "$($_.DirectoryName)\vcruntime140.dll") } | Sort-Object { [version]("{0}.{1}.{2}.{3}" -f $_.VersionInfo.FileMajorPart,$_.VersionInfo.FileMinorPart,$_.VersionInfo.FileBuildPart,$_.VersionInfo.FilePrivatePart) }
+          $all | ForEach-Object { Write-Host $_.VersionInfo.FileVersion $_.FullName }
+          $old = $all | Select-Object -First 1
           Write-Host "Alt:" $old.FullName $old.VersionInfo.FileVersion
           Test-App "normal"
           Get-ChildItem $old.DirectoryName -Filter *.dll | Where-Object { $_.Name -match "^(msvcp140|vcruntime140)" } | ForEach-Object { Write-Host $_.Name $_.VersionInfo.FileVersion; Copy-Item $_.FullName "dist/win-unpacked/" }
