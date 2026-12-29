@@ -1,6 +1,6 @@
 'use strict';
 // Fox Video fuer Windows – Videos schaerfer, sauberer und heller machen. Design by Mr.Fox
-const { app, BrowserWindow, Menu, Notification, ipcMain, net, shell, dialog, powerSaveBlocker, utilityProcess } = require('electron');
+const { app, BrowserWindow, Menu, Notification, ipcMain, net, shell, clipboard, dialog, powerSaveBlocker, utilityProcess } = require('electron');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -23,30 +23,50 @@ const cfgFile = path.join(DATA, 'einstellungen.json');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) || {}; } catch (e) {}
 const saveCfg = () => { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } catch (e) {} };
 
-let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false;
+let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false, lastPx = 0, stopped = false, cpuOnly = false;
 const wait = new Map(), made = new Set();
 const emit = (n, d) => { if (win && !win.isDestroyed()) win.webContents.send('ev', n, d); };
+
+// ---------------- Protokoll fuer die Fehlersuche ----------------
+const logFile = path.join(DATA, 'protokoll.txt');
+function log(...a) { try { if (fs.existsSync(logFile) && fs.statSync(logFile).size > 200000) fs.rmSync(logFile); fs.appendFileSync(logFile, new Date().toISOString().slice(0, 19) + ' ' + a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'); } catch (e) {} }
 
 // ---------------- Rechenprozess ----------------
 function worker() {
   if (wk) return wk;
   const w = wk = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Fox Video KI' });
   w.on('message', d => {
+    if (d.ev === 'size') { lastPx = d.data; return; }
     if (d.ev) { if (d.ev === 'progress' && win) win.setProgressBar(d.data.pct / 100); return emit(d.ev, d.data); }
     const p = wait.get(d.id); if (!p) return; wait.delete(d.id);
     if (d.err) p.rej(Object.assign(new Error(d.err), { stopped: d.stopped })); else p.res(d.r);
   });
-  w.on('exit', () => { if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(new Error('Der Rechenprozess ist abgestürzt. Bitte nochmal versuchen.'))); });
+  w.on('exit', c => { if (wk === w) log('Rechenprozess beendet, Code', '0x' + (c >>> 0).toString(16), 'Stueck', lastPx, 'offen', wait.size); if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(Object.assign(new Error('Der Rechenprozess ist abgestürzt.'), { crash: true }))); });
   return w;
 }
 const ask = (m, a) => new Promise((res, rej) => { const id = ++seq, w = worker(); wait.set(id, { res, rej }); w.postMessage({ id, m, a }); });
 /** Grafikkarte pruefen. Stuerzt der Treiber dabei ab, geht es mit dem Prozessor weiter. */
 function ready() {
   if (gpu && wk) return gpu;
-  const a = no => ({ ffmpeg: FFMPEG, models: res('models'), noGpu: no });
-  gpu = ask('init', a(!!cfg.noGpu)).catch(e => ask('init', a(true)).then(r => Object.assign(r, { errors: [e.message] })));
+  const a = (no, limit) => ({ ffmpeg: FFMPEG, models: res('models'), noGpu: no, limit });
+  gpu = ask('init', a(!!cfg.noGpu || cpuOnly, cfg.tile)).catch(() => ask('init', a(false, 60000))).catch(e => ask('init', a(true)).then(r => Object.assign(r, { errors: [e.message] })));
+  gpu.then(r => log('Bereit', r), () => {});
   gpu.catch(() => { gpu = null; });
   return gpu;
+}
+/** Auftrag ausfuehren. Stuerzt der Grafiktreiber ab, geht es mit kleineren Stuecken weiter, zuletzt mit dem Prozessor. */
+async function safe(m, a) {
+  for (let n = 1; ; n++) {
+    const r = await ready();
+    try { return await ask(m, a(n)); } catch (e) {
+      if (!e.crash || stopped || n > 7) throw e;
+      if (r.dev === 'cpu') { if (n > 1) throw e; continue; }
+      cfg.tile = Math.floor(Math.min(lastPx || 1e6, r.tile || 1e6) / 2);
+      if (cfg.tile < 12000) { cfg.tile = 60000; cpuOnly = true; }
+      saveCfg(); log('Neuer Versuch', { m, stueck: cfg.tile, cpuOnly });
+      emit('note', cpuOnly ? 'Die Grafikkarte macht nicht mit. Es geht mit dem Prozessor weiter.' : 'Die Grafikkarte war überlastet. Es geht mit kleineren Bildstücken weiter.');
+    }
+  }
 }
 const cardName = async () => { try { const l = (await app.getGPUInfo('complete')).gpuDevice || []; return l.map(g => ({ 4098: 'AMD', 4318: 'NVIDIA', 32902: 'Intel' }[g.vendorId])).filter((x, i, y) => x && y.indexOf(x) === i).join(' / '); } catch (e) { return ''; } };
 
@@ -61,24 +81,27 @@ const mine = f => { if (!made.has(f)) throw new Error('Unbekannte Datei'); retur
 const api = {
   async hw() { const r = await ready(); return { gpu: r.dev !== 'cpu', rate: r.rate, card: r.dev === 'cpu' ? '' : await cardName(), errors: r.errors, noGpu: !!cfg.noGpu }; },
   async pick() { const r = await dialog.showOpenDialog(win, { title: 'Videos auswählen', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: VIDEO }, { name: 'Alle Dateien', extensions: ['*'] }] }); return { files: r.canceled ? [] : r.filePaths }; },
-  async open(a) { await ready(); return ask('open', { file: String(a.file) }); },
+  async open(a) { return safe('open', () => ({ file: String(a.file) })); },
   async still(a) {
-    await ready(); fs.mkdirSync(TMP, { recursive: true }); const n = ++tag, r = await ask('still', { info: a.info, opt: a.opt, t: a.t, dir: TMP, tag: String(n) });
+    stopped = false; fs.mkdirSync(TMP, { recursive: true }); const n = ++tag, r = await safe('still', () => ({ info: a.info, opt: a.opt, t: a.t, dir: TMP, tag: String(n) }));
     for (const f of fs.readdirSync(TMP)) { const m = /-(\d+)\.jpg$/.exec(f); if (m && +m[1] < n - 3) fs.rmSync(path.join(TMP, f), { force: true }); }
     return Object.assign(r, { before: pathToFileURL(r.before).href, after: pathToFileURL(r.after).href });
   },
   async render(a) {
-    await ready(); const out = outFile(a.info, a.opt.len > 0), b = powerSaveBlocker.start('prevent-app-suspension'); busy++;
-    try { const r = await ask('render', { info: a.info, opt: a.opt, out }); made.add(r.out); return r; } finally { busy--; powerSaveBlocker.stop(b); if (win) win.setProgressBar(-1); }
+    stopped = false; let tries = 1; const out = outFile(a.info, a.opt.len > 0), b = powerSaveBlocker.start('prevent-app-suspension'); busy++;
+    try { const r = await safe('render', n => { tries = n; return { info: a.info, opt: Object.assign({}, a.opt, { nr: n > 1 ? n : '' }), out }; }); made.add(r.out); log('Fertig', r); return r; } catch (e) { log('Fehler', e.message); throw e; } finally {
+      if (tries > 1) setTimeout(() => { for (let n = 1; n < tries; n++) try { fs.rmSync(out.replace(/\.mp4$/i, '') + '.teil' + (n > 1 ? n : '') + '.mp4', { force: true }); } catch (e) {} }, SMOKE ? 300 : 4000);
+      busy--; powerSaveBlocker.stop(b); if (win) win.setProgressBar(-1); }
   },
-  stop: () => ask('stop'),
+  stop() { stopped = true; return ask('stop'); },
+  copyLog() { let t = ''; try { t = fs.readFileSync(logFile, 'utf8').slice(-12000); } catch (e) {} clipboard.writeText('Fox Video ' + app.getVersion() + ' · Windows ' + os.release() + ' · ' + (os.cpus()[0] || {}).model + '\n' + t); return {}; },
   play: a => shell.openPath(mine(a.file)).then(() => ({})),
   show(a) { shell.showItemInFolder(mine(a.file)); return {}; },
   notify(a) { if (win && !win.isFocused() && Notification.isSupported()) { const n = new Notification({ title: 'Fox Video', body: String(a.text), icon: path.join(__dirname, 'icon.png') }); n.on('click', () => { win.show(); win.focus(); }); n.show(); } return {}; },
   settings: () => ({ folder: outDir(), noGpu: !!cfg.noGpu, version: app.getVersion(), build: BUILD }),
   async folder() { const r = await dialog.showOpenDialog(win, { title: 'Speicherort wählen', properties: ['openDirectory', 'createDirectory'], defaultPath: outDir() }); if (!r.canceled) { cfg.folder = r.filePaths[0]; saveCfg(); } return { folder: outDir() }; },
   openFolder() { fs.mkdirSync(outDir(), { recursive: true }); return shell.openPath(outDir()).then(() => ({})); },
-  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
+  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; cpuOnly = false; if (a.on) delete cfg.tile; saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
   // ---- Update ----
   async updCheck() {
     if (!REPO) return { none: true };

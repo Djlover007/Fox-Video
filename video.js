@@ -106,12 +106,12 @@ async function auto(i) {
 
 // ---------------- KI ----------------
 class AI {
-  constructor(dir) { this.dir = dir; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; }
+  constructor(dir) { this.dir = dir; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.slow = 0; }
   get ort() { return this._o || (this._o = require('onnxruntime-node')); }
   async session(level, scale, w, h, dev) {
     dev = dev === undefined ? this.dev : dev; const cpu = dev === 'cpu', key = [level, scale, w, h, dev].join();
     if (this.cache.has(key)) return this.cache.get(key);
-    await this.clear();
+    await this.clear(); this.onSize(w * h); this.slow = -1;
     const s = await this.ort.InferenceSession.create(path.join(this.dir, level + '-x' + scale + (cpu ? '-fp32' : '-fp16') + '.onnx'), {
       executionProviders: [cpu ? 'cpu' : { name: 'dml', deviceId: dev }], freeDimensionOverrides: { h, w }, enableMemPattern: false, executionMode: 'sequential', graphOptimizationLevel: 'all', logSeverityLevel: 3
     });
@@ -119,8 +119,8 @@ class AI {
   }
   async clear() { for (const s of this.cache.values()) try { await s.release(); } catch (e) {} this.cache.clear(); }
   /** Schnellste Grafikkarte suchen, sonst Prozessor. */
-  async init(noGpu) {
-    const found = [], errors = [], W = 640, H = 360;
+  async init(noGpu, limit) {
+    const found = [], errors = [], small = limit && limit < 130000, W = small ? 240 : 480, H = small ? 136 : 270;
     const time = async (dev, w, h) => {
       const s = await this.session('mittel', 2, w, h, dev), a = Buffer.alloc(w * h * 3, 90), r = await this.exec(s, a, w, h, 1);
       // Graues Bild muss grau bleiben: so fallen fehlerhafte Treiber auf
@@ -131,17 +131,25 @@ class AI {
     if (!noGpu && process.platform === 'win32') for (let d = 0; d < 4; d++) { try { found.push({ dev: d, rate: await time(d, W, H) }); } catch (e) { errors.push('GPU ' + d + ': ' + String(e.message || e).slice(0, 200)); await this.clear(); break; } }
     if (!found.length) found.push({ dev: 'cpu', rate: await time('cpu', 160, 90) });
     found.sort((a, b) => b.rate - a.rate); this.dev = found[0].dev; this.rate = found[0].rate; await this.clear();
-    return { dev: this.dev, rate: this.rate, found, errors };
+    // Windows bricht den Grafiktreiber nach 2 Sekunden Rechenzeit am Stueck ab: Stuecke so waehlen, dass eins etwa 0,2 s dauert
+    this.maxPx = this.dev === 'cpu' ? 1000000 : Math.min(clamp(this.rate * 0.2, 30000, 1000000), limit || Infinity);
+    return { dev: this.dev, rate: this.rate, tile: Math.round(this.maxPx), found, errors };
   }
   async exec(s, buf, w, h, ki) {
+    const t0 = Date.now();
     const T = this.ort.Tensor, r = await s.run({ in: new T('uint8', buf, [1, h, w, 3]), ki: new T('float32', new Float32Array([ki]), [1]) });
+    this.slow = this.slow < 0 ? 0 : Date.now() - t0; // der erste Lauf zaehlt nicht, da wird noch uebersetzt
     return r.out.data;
   }
   /** Ein Bild (rgb24) verbessern; grosse Bilder in Kacheln, damit der Grafikspeicher reicht. */
   async frame(src, p) {
     for (;;) {
-      try { return await this._frame(src, p); } catch (e) {
-        if (this.maxPx < 130000 || this.dev === 'cpu') throw new Error('Die KI konnte das Bild nicht berechnen: ' + String(e.message || e).slice(0, 160));
+      try {
+        const r = await this._frame(src, p);
+        if (this.slow > 700 && this.dev !== 'cpu' && this.maxPx > 60000) { this.maxPx /= 2; this.slow = 0; }
+        return r;
+      } catch (e) {
+        if (this.maxPx < 40000 || this.dev === 'cpu') throw new Error('Die KI konnte das Bild nicht berechnen: ' + String(e.message || e).slice(0, 160));
         this.maxPx /= 2; await this.clear();
       }
     }
@@ -196,7 +204,7 @@ async function* frames(stream, size) {
 }
 async function render(i, o, out, ai, onProgress, ctl) {
   const p = plan(i, o), from = num(o.from, 0), len = num(o.len, 0), dur = len ? Math.min(len, i.dur - from) : i.dur, total = Math.max(1, Math.round(dur * i.fps));
-  const part = out.replace(/\.mp4$/i, '') + '.teil.mp4', copy = /^(aac|mp3|ac3|eac3)$/.test(i.audio) && !len, small = p.W * p.H <= 2100000, t0 = Date.now();
+  const part = out.replace(/\.mp4$/i, '') + '.teil' + (o.nr || '') + '.mp4', copy = /^(aac|mp3|ac3|eac3)$/.test(i.audio) && !len, small = p.W * p.H <= 2100000, t0 = Date.now();
   const enc = ['-map_metadata', '1', '-map_chapters', '1', '-c:v', 'libx264', '-preset', small ? 'medium' : 'veryfast', '-crf', small ? '17' : '18', '-pix_fmt', 'yuv420p'].concat(TAGS, copy ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '256k'], ['-movflags', '+faststart', '-f', 'mp4', part]);
   const src = seek(from, len).concat(['-i', i.file]), kids = [], errs = {};
   const start = (n, args, io) => { const c = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y'].concat(args), { windowsHide: true, stdio: io }); kids.push(c); errs[n] = ''; c.stderr.on('data', d => { errs[n] = (errs[n] + d).slice(-8000); }); c.end = new Promise(r => { c.on('error', e => { errs[n] += e.message; r(-1); }); c.on('close', r); }); return c; };

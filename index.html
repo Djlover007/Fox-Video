@@ -107,6 +107,7 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
   <div class="r"><div><b>Speicherort</b><small id="sf"></small></div><button class="btn" id="cf">Ändern</button></div>
   <label class="r"><div><b>Grafikkarte benutzen</b><small id="sg"></small></div><input type="checkbox" id="gp"></label>
   <div class="r"><div><b>App-Update</b><small id="su"></small></div><button class="btn" id="up">Suchen</button></div>
+  <div class="r"><div><b>Protokoll</b><small>Hilft bei der Fehlersuche. Kopieren und in den Chat einfügen.</small></div><button class="btn" id="lg">Kopieren</button></div>
   <div class="r"><div><b>KI und Werkzeuge</b><small>Real-ESRGAN (Xintao Wang, BSD-3), ONNX Runtime (Microsoft, MIT) und FFmpeg (GPL). Alles läuft auf deinem PC, deine Videos werden nicht hochgeladen.</small></div></div>
   <button class="btn pri" id="dc" style="width:100%">Fertig</button></dialog>
 <div id="toast" role="status"></div>
@@ -253,12 +254,14 @@ $('#test').onclick = async () => { stop = false; const i = cur.info, from = Math
 function showHw(h) {
   hw = h; $('#hw').textContent = h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor (langsam)';
   $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') : h.noGpu ? 'Ausgeschaltet. Mit Grafikkarte geht es viel schneller.' : 'Es wurde keine passende Grafikkarte gefunden. Ein neuer Treiber kann helfen.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
-  if (!h.gpu && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
+  if ((!h.gpu || h.rate < 3e6) && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
 }
 let upd = '';
 $('#set').onclick = async () => { const s = await fox.call('settings'); $('#sf').textContent = s.folder; $('#gp').checked = !s.noGpu; if (!upd) $('#su').textContent = 'Version ' + s.build; $('#dlg').showModal(); };
 $('#dc').onclick = () => $('#dlg').close(); $('#cf').onclick = () => fox.call('folder').then(r => { $('#sf').textContent = r.folder; });
 $('#gp').onchange = async e => { const on = e.target.checked; $('#sg').textContent = 'Wird geprüft …'; hw = null; draw(); try { showHw(await fox.call('setGpu', { on })); } catch (x) { toast(msg(x)); e.target.checked = !on; showHw(await fox.call('hw')); } };
+$('#lg').onclick = () => fox.call('copyLog').then(() => { $('#lg').textContent = 'Kopiert'; setTimeout(() => { $('#lg').textContent = 'Kopieren'; }, 2000); });
+fox.on('note', toast);
 fox.on('upd', p => { $('#su').textContent = 'Wird geladen: ' + p + ' %'; });
 $('#up').onclick = async () => {
   const b = $('#up'); b.disabled = true;
