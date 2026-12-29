@@ -1,0 +1,69 @@
+# Zeichnet das Fox-Video-Icon (Fuchs mit Funkel-Abzeichen): icon.png und icon.ico.
+from PIL import Image, ImageDraw
+
+OR = (245, 124, 31, 255)
+OR2 = (214, 92, 12, 255)
+CR = (255, 241, 220, 255)
+DK = (42, 22, 8, 255)
+BG = (17, 17, 20, 255)
+WH = (255, 255, 255, 255)
+
+HEAD = [(12, 10), (38, 30), (62, 30), (88, 10), (93, 50), (50, 93), (7, 50)]
+LC = [(7, 50), (38, 60), (50, 93)]
+RC = [(93, 50), (62, 60), (50, 93)]
+LE = [(17, 19), (31, 31), (18, 42)]
+RE = [(83, 19), (69, 31), (82, 42)]
+
+
+def fox(d, u, cx, cy):
+    def P(pts):
+        return [(cx + (x - 50) * u, cy + (y - 50) * u) for x, y in pts]
+    d.polygon(P(HEAD), fill=OR)
+    d.polygon(P(LC), fill=CR)
+    d.polygon(P(RC), fill=CR)
+    d.polygon(P(LE), fill=OR2)
+    d.polygon(P(RE), fill=OR2)
+    d.polygon(P([(30, 47), (42, 52), (31, 54)]), fill=DK)
+    d.polygon(P([(70, 47), (58, 52), (69, 54)]), fill=DK)
+    d.polygon(P([(43, 81), (57, 81), (50, 93)]), fill=DK)
+
+
+def bubble(d, u, cx, cy):
+    # Abzeichen unten rechts: oranger Kreis mit weissen Funkelsternen
+    def X(x):
+        return cx + (x - 50) * u
+    def Y(y):
+        return cy + (y - 50) * u
+    d.ellipse((X(62), Y(62), X(104), Y(104)), fill=WH)
+    d.ellipse((X(65), Y(65), X(101), Y(101)), fill=OR)
+    def star(x, y, r):
+        k = r * .28
+        d.polygon([(X(x), Y(y - r)), (X(x + k), Y(y - k)), (X(x + r), Y(y)), (X(x + k), Y(y + k)),
+                   (X(x), Y(y + r)), (X(x - k), Y(y + k)), (X(x - r), Y(y)), (X(x - k), Y(y - k))], fill=WH)
+    star(81, 85, 12)
+    star(92, 74, 6)
+
+
+def render(size, mode):
+    S = 4
+    N = size * S
+    im = Image.new('RGBA', (N, N), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if mode == 'fg':
+        u = 0.52 * N / 80
+        fox(d, u, N / 2 - N * 0.04, N / 2 - N * 0.03)
+        bubble(d, u, N / 2 - N * 0.04, N / 2 - N * 0.03)
+    else:
+        if mode == 'square':
+            d.rounded_rectangle((0, 0, N - 1, N - 1), radius=int(N * 0.22), fill=BG)
+        else:
+            d.ellipse((0, 0, N - 1, N - 1), fill=BG)
+        u = 0.62 * N / 80
+        fox(d, u, N / 2 - N * 0.05, N / 2 - N * 0.03)
+        bubble(d, u, N / 2 - N * 0.05, N / 2 - N * 0.03)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+render(512, 'square').save('icon.png')
+render(256, 'square').save('icon.ico', sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
+print('Fuchs-Icons erzeugt')
