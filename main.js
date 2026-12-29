@@ -23,7 +23,7 @@ const cfgFile = path.join(DATA, 'einstellungen.json');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) || {}; } catch (e) {}
 const saveCfg = () => { try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(cfgFile, JSON.stringify(cfg)); } catch (e) {} };
 
-let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false, lastPx = 0, lastStep = '', stopped = false, cpuOnly = false;
+let win = null, wk = null, seq = 0, busy = 0, setup = '', gpu = null, tag = 0, force = false, stopped = false;
 const wait = new Map(), made = new Set();
 const emit = (n, d) => { if (win && !win.isDestroyed()) win.webContents.send('ev', n, d); };
 
@@ -36,40 +36,28 @@ function worker() {
   if (wk) return wk;
   const w = wk = utilityProcess.fork(path.join(__dirname, 'worker.js'), [], { serviceName: 'Fox Video KI' });
   w.on('message', d => {
-    if (d.ev === 'size') { lastPx = d.data; return; }
-    if (d.ev === 'step') { lastStep = d.data; return; }
+    if (d.ev === 'log') return log(d.data);
+    if (d.ev === 'tile') { cfg.tile = d.data; saveCfg(); return; }
     if (d.ev) { if (d.ev === 'progress' && win) win.setProgressBar(d.data.pct / 100); return emit(d.ev, d.data); }
     const p = wait.get(d.id); if (!p) return; wait.delete(d.id);
     if (d.err) p.rej(Object.assign(new Error(d.err), { stopped: d.stopped })); else p.res(d.r);
   });
-  w.on('exit', c => { if (wk === w) log('Rechenprozess beendet, Code', '0x' + (c >>> 0).toString(16), 'Schritt', lastStep || '-', 'Stueck', lastPx, 'offen', wait.size); if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(Object.assign(new Error('Der Rechenprozess ist abgestürzt.'), { crash: true }))); });
+  w.on('exit', c => { if (wk === w) log('Rechenprozess beendet, Code', '0x' + (c >>> 0).toString(16), 'offen', wait.size); if (wk === w) { wk = null; gpu = null; } const l = Array.from(wait.values()); wait.clear(); l.forEach(p => p.rej(Object.assign(new Error('Der Rechenprozess ist abgestürzt.'), { crash: true }))); });
   return w;
 }
 const ask = (m, a) => new Promise((res, rej) => { const id = ++seq, w = worker(); wait.set(id, { res, rej }); w.postMessage({ id, m, a }); });
-/** Grafikkarte pruefen. Stuerzt der Treiber dabei ab, geht es mit dem Prozessor weiter. */
 function ready() {
   if (gpu && wk) return gpu;
-  const a = (no, limit) => ({ ffmpeg: FFMPEG, models: res('models'), noGpu: no, limit });
-  gpu = ask('init', a(!!cfg.noGpu || cpuOnly, cfg.tile)).catch(() => ask('init', a(false, 60000))).catch(e => ask('init', a(true)).then(r => Object.assign(r, { errors: [e.message] })))
-    // KI laeuft gar nicht: Filter, Licht und Farben sollen trotzdem gehen
-    .catch(e => ask('init', { ffmpeg: FFMPEG, off: true }).then(r => Object.assign(r, { errors: [e.message] })));
+  gpu = ask('init', { ffmpeg: FFMPEG, models: res('models'), noGpu: !!cfg.noGpu, limit: cfg.tile });
   gpu.then(r => log('Bereit', r), () => {});
   gpu.catch(() => { gpu = null; });
   return gpu;
 }
-/** Auftrag ausfuehren. Stuerzt der Grafiktreiber ab, geht es mit kleineren Stuecken weiter, zuletzt mit dem Prozessor. */
+/** Auftrag ausfuehren. Aussetzer der KI faengt kiclient.js ab, hier nur noch der ganze Rechenprozess. */
 async function safe(m, a) {
   for (let n = 1; ; n++) {
-    const r = await ready();
-    try { return await ask(m, a(n)); } catch (e) {
-      if (!e.crash || stopped || n > 7) throw e;
-      if (r.dev === 'aus') throw e;
-      if (r.dev === 'cpu') { if (n > 1) throw e; continue; }
-      cfg.tile = Math.floor(Math.min(lastPx || 1e6, r.tile || 1e6) / 2);
-      if (cfg.tile < 12000) { cfg.tile = 60000; cpuOnly = true; }
-      saveCfg(); log('Neuer Versuch', { m, stueck: cfg.tile, cpuOnly });
-      emit('note', cpuOnly ? 'Die Grafikkarte macht nicht mit. Es geht mit dem Prozessor weiter.' : 'Die Grafikkarte war überlastet. Es geht mit kleineren Bildstücken weiter.');
-    }
+    await ready();
+    try { return await ask(m, a(n)); } catch (e) { if (!e.crash || stopped || n > 2) throw e; log('Neuer Versuch', m); }
   }
 }
 const cardName = async () => { try { const l = (await app.getGPUInfo('complete')).gpuDevice || []; return l.map(g => ({ 4098: 'AMD', 4318: 'NVIDIA', 32902: 'Intel' }[g.vendorId])).filter((x, i, y) => x && y.indexOf(x) === i).join(' / '); } catch (e) { return ''; } };
@@ -108,7 +96,7 @@ const api = {
   settings: () => ({ folder: outDir(), noGpu: !!cfg.noGpu, version: app.getVersion(), build: BUILD }),
   async folder() { const r = await dialog.showOpenDialog(win, { title: 'Speicherort wählen', properties: ['openDirectory', 'createDirectory'], defaultPath: outDir() }); if (!r.canceled) { cfg.folder = r.filePaths[0]; saveCfg(); } return { folder: outDir() }; },
   openFolder() { fs.mkdirSync(outDir(), { recursive: true }); return shell.openPath(outDir()).then(() => ({})); },
-  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; cpuOnly = false; if (a.on) delete cfg.tile; saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
+  setGpu(a) { if (busy) throw new Error('Warte, bis das Video fertig ist.'); cfg.noGpu = !a.on; if (a.on) delete cfg.tile; saveCfg(); const w = wk; wk = null; gpu = null; if (w) w.kill(); return api.hw(); },
   // ---- Update ----
   async updCheck() {
     if (!REPO) return { none: true };

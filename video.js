@@ -131,8 +131,8 @@ class AI {
     if (!noGpu && process.platform === 'win32') for (let d = 0; d < 4; d++) { try { found.push({ dev: d, rate: await time(d, W, H) }); } catch (e) { errors.push('GPU ' + d + ': ' + String(e.message || e).slice(0, 200)); await this.clear(); break; } }
     if (!found.length) found.push({ dev: 'cpu', rate: await time('cpu', 160, 90) });
     found.sort((a, b) => b.rate - a.rate); this.dev = found[0].dev; this.rate = found[0].rate; await this.clear();
-    // Windows bricht den Grafiktreiber nach 2 Sekunden Rechenzeit am Stueck ab: Stuecke so waehlen, dass eins etwa 0,2 s dauert
-    this.maxPx = this.dev === 'cpu' ? 1000000 : Math.min(clamp(this.rate * 0.2, 30000, 1000000), limit || Infinity);
+    // Windows bricht den Grafiktreiber nach 2 Sekunden Rechenzeit am Stueck ab: Stuecke so waehlen, dass eins nur etwa 0,08 s dauert
+    this.maxPx = this.dev === 'cpu' ? 1000000 : Math.min(clamp(this.rate * 0.08, 30000, 1000000), limit || Infinity);
     return { dev: this.dev, rate: this.rate, tile: Math.round(this.maxPx), found, errors };
   }
   async exec(s, buf, w, h, ki) {
@@ -143,16 +143,9 @@ class AI {
   }
   /** Ein Bild (rgb24) verbessern; grosse Bilder in Kacheln, damit der Grafikspeicher reicht. */
   async frame(src, p) {
-    for (;;) {
-      try {
-        const r = await this._frame(src, p);
-        if (this.slow > 700 && this.dev !== 'cpu' && this.maxPx > 60000) { this.maxPx /= 2; this.slow = 0; }
-        return r;
-      } catch (e) {
-        if (this.maxPx < 40000 || this.dev === 'cpu') throw new Error('Die KI konnte das Bild nicht berechnen: ' + String(e.message || e).slice(0, 160));
-        this.maxPx /= 2; await this.clear();
-      }
-    }
+    const r = await this._frame(src, p);
+    if (this.slow > 400 && this.dev !== 'cpu' && this.maxPx > 60000) { this.maxPx /= 2; this.slow = 0; }
+    return r;
   }
   async _frame(src, p) {
     const w = p.iw, h = p.ih, s = p.scale, OV = 24;

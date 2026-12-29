@@ -17,7 +17,7 @@
     "productName": "Fox Video",
     "directories": { "output": "dist" },
     "files": [
-      "main.js", "preload.js", "worker.js", "video.js", "smoke.js", "index.html", "icon.png", "icon.ico", "repo.json",
+      "main.js", "preload.js", "worker.js", "kiclient.js", "ki.js", "video.js", "smoke.js", "index.html", "icon.png", "icon.ico", "repo.json",
       "!node_modules/onnxruntime-node/bin/napi-v*/linux/**",
       "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
       "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**"
