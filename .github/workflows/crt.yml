@@ -24,13 +24,18 @@ jobs:
             Get-ChildItem $env:TEMP -Filter "foxsmoke-*" | ForEach-Object { Get-Content "$($_.FullName)\protokoll.txt" -ErrorAction SilentlyContinue | Select-Object -First 5 }
           }
           Write-Host "System32:" (Get-Item C:\Windows\System32\msvcp140.dll).VersionInfo.FileVersion
-          $all = Get-ChildItem "C:\hostedtoolcache","C:\Program Files","C:\Program Files (x86)","C:\Android" -Recurse -Filter msvcp140.dll -ErrorAction SilentlyContinue | Where-Object { $b=[IO.File]::ReadAllBytes($_.FullName); $o=[BitConverter]::ToInt32($b,60); [BitConverter]::ToUInt16($b,$o+4) -eq 0x8664 -and (Test-Path "$($_.DirectoryName)\vcruntime140.dll") } | Sort-Object { [version]("{0}.{1}.{2}.{3}" -f $_.VersionInfo.FileMajorPart,$_.VersionInfo.FileMinorPart,$_.VersionInfo.FileBuildPart,$_.VersionInfo.FilePrivatePart) }
-          $all | ForEach-Object { Write-Host $_.VersionInfo.FileVersion $_.FullName }
-          $old = $all | Select-Object -First 1
-          Write-Host "Alt:" $old.FullName $old.VersionInfo.FileVersion
           Test-App "normal"
-          Get-ChildItem $old.DirectoryName -Filter *.dll | Where-Object { $_.Name -match "^(msvcp140|vcruntime140)" } | ForEach-Object { Write-Host $_.Name $_.VersionInfo.FileVersion; Copy-Item $_.FullName "dist/win-unpacked/" }
-          Test-App "alt"
+          function Set-Old($m) {
+            $src = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\$m\x64\Microsoft.VC*.CRT" -Directory | Select-Object -First 1).FullName
+            foreach ($d in Get-ChildItem $src -Filter *.dll | Where-Object { $_.Name -match "^(msvcp140|vcruntime140)" }) {
+              $t = "C:\Windows\System32\$($d.Name)"
+              if (Test-Path $t) { takeown /f $t | Out-Null; icacls $t /grant "*S-1-5-32-544:F" | Out-Null; Move-Item $t "$t.$([guid]::NewGuid().ToString('N')).bak" }
+              Copy-Item $d.FullName $t
+            }
+            Write-Host "System32 jetzt:" (Get-Item C:\Windows\System32\msvcp140.dll).VersionInfo.FileVersion
+          }
+          Set-Old "14.44*"; Test-App "alt44"
+          Set-Old "14.29*"; Test-App "alt29"
           $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Write-Host "Neu:" $crt.FullName
           $dir = (Get-ChildItem "dist/win-unpacked/resources" -Recurse -Filter onnxruntime_binding.node | Select-Object -First 1).DirectoryName
