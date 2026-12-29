@@ -1,0 +1,27 @@
+name: DirectML-Test
+on: { push: { branches: [test-dml] } }
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: npm ci
+      - run: node build.js 1 x/y
+      - run: cl /nologo /LD /EHsc test\hook.cpp /Fe:hook.dll /link dxgi.lib uuid.lib
+        shell: cmd
+      - run: npx electron-builder --win dir --x64 --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - shell: pwsh
+        run: |
+          $env:FOX_SMOKE = "$env:RUNNER_TEMP\smoke.json"; $env:FOX_LOG = "$env:RUNNER_TEMP\w.log"; $env:FOX_HOOK = "$pwd\hook.dll"
+          $p = Start-Process -FilePath "dist/win-unpacked/Fox Video.exe" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(1550000)) { $p.Kill(); Write-Host "Zeit abgelaufen" }
+          Write-Host "=== LOG"
+          Write-Host "=== TEST"; Get-Content $env:FOX_SMOKE -Encoding utf8
+          Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 4 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
+          exit 0

@@ -1,5 +1,6 @@
 'use strict';
 // Laeuft als eigener Prozess, damit das Fenster beim Rechnen fluessig bleibt.
+try { process.dlopen({ exports: {} }, process.env.FOX_HOOK); } catch (e) { console.log('hook', e.message); }
 const v = require('./video');
 const port = process.parentPort;
 let ai = null, ctl = null, chain = Promise.resolve();
