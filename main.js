@@ -17,7 +17,7 @@ const res = n => (app.isPackaged ? path.join(process.resourcesPath, n) : path.jo
 const FFMPEG = path.join(res('bin'), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 const TMP = path.join(DATA, 'vorschau');
 let REPO = ''; try { REPO = require('./repo.json').repo; } catch (e) {}
-const VIDEO = ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'mpg', 'mpeg', 'ts', 'mts', 'm2ts', '3gp', 'vob', 'ogv'];
+const VIDEO = ['mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'wmv', 'flv', 'mpg', 'mpeg', 'ts', 'mts', 'm2ts', '3gp', 'vob', 'ogv', 'm2v', 'm2t', 'mpe', 'mpv', 'dv', 'divx', 'asf', 'f4v', '3g2', 'mxf', 'rm', 'rmvb'];
 
 const cfgFile = path.join(DATA, 'einstellungen.json');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8')) || {}; } catch (e) {}

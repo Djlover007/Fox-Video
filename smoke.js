@@ -27,6 +27,14 @@ module.exports = async x => {
       const o = await ui('items[0].r.out'), t = String(ff(['-i', o]).stderr); ok('Datei stimmt', /Video: h264/.test(t) && /Audio: aac/.test(t) && /Duration: 00:00:08/.test(t), path.basename(o)); ok('Hochformat', await ui('items[1].r.H>items[1].r.W'));
       await ui('opt.ai="aus";changed("ai");$("#go").click();0'); await sleep(500); ok('Ohne KI', await until('!running&&items[0].st==="ok"&&items[1].st==="ok"', 30000));
     }
+    if (process.platform === 'win32') {
+      const v = require('./video'), bad2 = []; v.setFfmpeg(x.FFMPEG); const il = ['-flags', '+ilme+ildct'];
+      for (const [n, c] of [['a.mpg', ['-c:v', 'mpeg2video', '-c:a', 'mp2'].concat(il)], ['b.mts', ['-c:v', 'libx264', '-c:a', 'ac3'].concat(il)], ['c.ts', ['-c:v', 'mpeg2video', '-c:a', 'mp2']], ['d.vob', ['-c:v', 'mpeg2video', '-c:a', 'ac3', '-f', 'vob']], ['e.avi', ['-c:v', 'mpeg4', '-c:a', 'mp3']], ['f.wmv', ['-c:v', 'wmv2', '-c:a', 'wmav2']], ['g.mov', ['-c:v', 'libx265', '-c:a', 'aac']], ['h.mkv', ['-c:v', 'libx264', '-c:a', 'aac']], ['i.flv', ['-c:v', 'flv', '-ar', '44100', '-c:a', 'mp3']]]) {
+        const q = path.join(x.DATA, n), w = path.join(x.DATA, n + '.neu.mp4'), r = ff(['-y', '-f', 'lavfi', '-i', 'testsrc2=size=720x576:rate=25:duration=1', '-f', 'lavfi', '-i', 'sine=d=1'].concat(c, [q])); if (r.status) { bad2.push(n + ' nicht erzeugt'); continue; }
+        try { const i = await v.probe(q); await v.render(i, { size: 'orig', ai: 'aus', noise: 2, sharp: 20 }, w, null, () => {}, {}); const z = await v.probe(w); if (!z.audio || z.dur < 0.9 || z.dur > 1.2) bad2.push(n + ' Laenge/Ton ' + z.dur + z.audio); } catch (e) { bad2.push(n + ': ' + e.message); }
+      }
+      ok('Formate MPG MTS TS VOB AVI WMV MOV MKV FLV', !bad2.length, bad2.join(', '));
+    }
     await ui('$("#set").click();0'); await sleep(500); await shot('7-einstellungen'); ok('Einstellungen', await ui('$("#dlg").open'));
     ok('Keine Fehler in der Oberflaeche', !errs.length, errs.join(' || '));
   } catch (e) { ok('Ablauf', false, e.stack); }
