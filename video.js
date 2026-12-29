@@ -122,7 +122,9 @@ class AI {
   async init(noGpu) {
     const found = [], errors = [], W = 640, H = 360;
     const time = async (dev, w, h) => {
-      const s = await this.session('mittel', 2, w, h, dev), a = Buffer.alloc(w * h * 3, 90); await this.exec(s, a, w, h, 1);
+      const s = await this.session('mittel', 2, w, h, dev), a = Buffer.alloc(w * h * 3, 90), r = await this.exec(s, a, w, h, 1);
+      // Graues Bild muss grau bleiben: so fallen fehlerhafte Treiber auf
+      let sum = 0; for (let q = 0; q < r.length; q += 997) sum += r[q]; sum /= Math.ceil(r.length / 997); if (Math.abs(sum - 90) > 12) throw new Error('falsches Ergebnis (' + sum.toFixed(0) + ' statt 90)');
       const n = dev === 'cpu' ? 1 : 4, t = process.hrtime.bigint(); for (let q = 0; q < n; q++) await this.exec(s, a, w, h, 1);
       return w * h * n / (Number(process.hrtime.bigint() - t) / 1e9);
     };
