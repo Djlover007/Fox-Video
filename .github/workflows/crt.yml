@@ -1,0 +1,39 @@
+name: Laufzeit-Test
+on: { push: { branches: [test-crt] } }
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: node build.js 1 x/y
+      - run: npx electron-builder --win dir --x64 --publish never
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - shell: pwsh
+        run: |
+          function Test-App($n) {
+            Write-Host "=== $n"
+            $env:FOX_SMOKE = "$env:RUNNER_TEMP\smoke-$n.json"
+            Get-ChildItem $env:TEMP -Filter "foxsmoke-*" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath "dist/win-unpacked/Fox Video.exe" -PassThru; $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) { Stop-Process -Name "Fox Video" -Force -ErrorAction SilentlyContinue; Write-Host "Zeit abgelaufen" }
+            if (Test-Path $env:FOX_SMOKE) { Get-Content $env:FOX_SMOKE -Encoding utf8 | Select-String "KI startet|FEHL|GUT" }
+            Get-ChildItem $env:TEMP -Filter "foxsmoke-*" | ForEach-Object { Get-Content "$($_.FullName)\protokoll.txt" -ErrorAction SilentlyContinue | Select-Object -First 5 }
+          }
+          Write-Host "System32:" (Get-Item C:\Windows\System32\msvcp140.dll).VersionInfo.FileVersion
+          nuget install Microsoft.VCRTForwarders.140 -OutputDirectory p -Source https://api.nuget.org/v3/index.json | Out-Null
+          $old = Get-ChildItem p -Recurse -Filter msvcp140.dll | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          Write-Host "Alt:" $old.FullName $old.VersionInfo.FileVersion
+          Test-App "normal"
+          Get-ChildItem $old.DirectoryName -Filter *.dll | Where-Object { $_.Name -match "^(msvcp140|vcruntime140)" } | ForEach-Object { Write-Host $_.Name $_.VersionInfo.FileVersion; Copy-Item $_.FullName "dist/win-unpacked/" }
+          Test-App "alt"
+          $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Write-Host "Neu:" $crt.FullName
+          $dir = (Get-ChildItem "dist/win-unpacked/resources" -Recurse -Filter onnxruntime_binding.node | Select-Object -First 1).DirectoryName
+          Copy-Item "$($crt.FullName)\msvcp140*.dll","$($crt.FullName)\vcruntime140*.dll" $dir
+          Get-ChildItem $dir | ForEach-Object { Write-Host $_.Name $_.VersionInfo.FileVersion }
+          Test-App "alt-mit-neuen-daneben"
+          exit 0
