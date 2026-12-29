@@ -1,6 +1,6 @@
 // Fox Video – KI ueber Vulkan (ncnn). Laeuft als eigener Prozess: Bilder rein ueber stdin, raus ueber stdout.
 // foxki --list
-// foxki MODELL.bin BREITE HOEHE FAKTOR STAERKE GPU
+// foxki MODELL.bin BREITE HOEHE FAKTOR STAERKE GPU [THREADS]     GPU -1 = Prozessor
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -8,6 +8,7 @@
 #include <vector>
 #include "net.h"
 #include "gpu.h"
+#include "cpu.h"
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -46,18 +47,19 @@ int main(int argc, char** argv)
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY); _setmode(_fileno(stdout), _O_BINARY); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 #endif
-    ncnn::create_gpu_instance(); int n = ncnn::get_gpu_count();
+    bool cpu = argc > 6 && atoi(argv[6]) < 0; if (!cpu) ncnn::create_gpu_instance();
+    int n = cpu ? 0 : ncnn::get_gpu_count();
     if (argc == 2 && !strcmp(argv[1], "--list")) {
         for (int i = 0; i < n; i++) { const ncnn::GpuInfo& g = ncnn::get_gpu_info(i); printf("%d|%d|%x|%x|%s\n", i, (int)g.type(), g.vendor_id(), g.driver_version(), g.device_name()); }
         fflush(stdout); ncnn::destroy_gpu_instance(); return 0;
     }
     if (argc < 7) return 2;
     int w = atoi(argv[2]), h = atoi(argv[3]), scale = atoi(argv[4]), gpu = atoi(argv[6]); float ki = (float)atof(argv[5]);
-    if (gpu >= n) { fprintf(stderr, "Vulkan-Grafikkarte %d gibt es nicht\n", gpu); return 3; }
+    if (!cpu && gpu >= n) { fprintf(stderr, "Vulkan-Grafikkarte %d gibt es nicht\n", gpu); return 3; }
     int rc = 0;
     {
-        ncnn::Net net; net.opt.use_vulkan_compute = true; net.opt.num_threads = 2;
-        net.set_vulkan_device(gpu);
+        ncnn::Net net; net.opt.use_vulkan_compute = !cpu; net.opt.num_threads = cpu ? (argc > 7 ? atoi(argv[7]) : ncnn::get_physical_cpu_count()) : 2;
+        if (cpu) ncnn::set_omp_num_threads(net.opt.num_threads); else net.set_vulkan_device(gpu);
         std::string p = param(scale, ki);
 #ifdef _WIN32
         int cn = MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, 0, 0); std::wstring wp(cn, 0); MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, &wp[0], cn); FILE* f = _wfopen(wp.c_str(), L"rb");
@@ -76,6 +78,6 @@ int main(int argc, char** argv)
             if (fwrite(out.data(), 1, out.size(), stdout) != out.size() || fflush(stdout)) break;
         }
     }
-    if (!rc) ncnn::destroy_gpu_instance();
+    if (!rc && !cpu) ncnn::destroy_gpu_instance();
     return rc;
 }

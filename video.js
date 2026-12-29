@@ -3,6 +3,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 let FFMPEG = 'ffmpeg';
 const setFfmpeg = f => { FFMPEG = f; };
@@ -107,27 +108,37 @@ async function auto(i) {
 // ---------------- KI ----------------
 /** KI ueber Vulkan: das Programm foxki rechnet, Bilder gehen ueber stdin/stdout. */
 class Vulkan {
-  constructor(exe, bin, w, h, scale, gpu) { Object.assign(this, { exe, bin, w, h, scale, gpu, kid: null, ki: -1, err: '' }); }
+  constructor(exe, bin, w, h, scale, gpu, threads) { Object.assign(this, { exe, bin, w, h, scale, gpu, threads: threads || 2, kid: null, ki: -1, err: '' }); }
   start(ki) {
     this.release(); this.ki = ki; this.err = ''; this.need = this.w * this.h * 3 * this.scale * this.scale;
-    const k = this.kid = spawn(this.exe, [this.bin, this.w, this.h, this.scale, ki.toFixed(3), this.gpu].map(String), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const k = this.kid = spawn(this.exe, [this.bin, this.w, this.h, this.scale, ki.toFixed(3), this.gpu, this.threads].map(String), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    if (+this.gpu < 0) try { os.setPriority(k.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (e) {} // PC bleibt bedienbar
     k.stdin.on('error', () => {}); k.stderr.on('data', d => { this.err = (this.err + d).slice(-1500); });
     k.stdout.on('data', d => { const p = this.job; if (!p) return; d.copy(p.out, p.n); p.n += d.length; if (p.n >= this.need) { this.job = null; p.res(p.out); } });
-    const gone = m => { if (this.kid === k) this.kid = null; const p = this.job; if (p && p.k === k) { this.job = null; p.rej(new Error('Vulkan beendet (' + m + ') ' + this.err.split(/\r?\n/).filter(x => x && !/^\[\d/.test(x)).slice(-2).join(' '))); } };
+    const gone = m => { if (this.kid === k) this.kid = null; const p = this.job; if (p && p.k === k) { this.job = null; p.rej(new Error((+this.gpu < 0 ? 'Prozessor-KI' : 'Vulkan') + ' beendet (' + m + ') ' + this.err.split(/\r?\n/).filter(x => x && !/^\[\d/.test(x)).slice(-2).join(' '))); } };
     k.on('error', e => gone(e.message)); k.on('close', (c, g) => gone(c === null ? g : '0x' + (c >>> 0).toString(16)));
   }
   run(buf, ki) { return new Promise((res, rej) => { if (!this.kid || this.ki !== ki) this.start(ki); this.job = { res, rej, k: this.kid, n: 0, out: Buffer.allocUnsafeSlow(this.need) }; this.kid.stdin.write(buf); }); }
   release() { const k = this.kid; this.kid = null; if (k) { k.stdin.end(); const t = setTimeout(() => { try { k.kill('SIGKILL'); } catch (e) {} }, 3000); t.unref(); k.on('close', () => clearTimeout(t)); } }
 }
-// this.dev: 'cpu' = Prozessor, 'vk0' = Grafikkarte ueber Vulkan, 0 = Grafikkarte ueber DirectML
+/** Mehrere foxki nebeneinander auf dem Prozessor: so rechnen alle Kerne an verschiedenen Bildern oder Stuecken. */
+class Pool {
+  constructor(n, make) { this.free = Array.from({ length: n }, make); this.all = this.free.slice(); this.q = []; }
+  run(buf, ki) { return new Promise((res, rej) => { this.q.push({ buf, ki, res, rej }); this.next(); }); }
+  next() { while (this.free.length && this.q.length) { const f = this.free.pop(), j = this.q.shift(); f.run(j.buf, j.ki).then(j.res, j.rej).finally(() => { this.free.push(f); this.next(); }); } }
+  release() { this.all.forEach(f => f.release()); }
+}
+// this.dev: 'cpu' = Prozessor (ncnn), 'ort' = Prozessor (ONNX Runtime, Reserve), 'vk0' = Grafikkarte ueber Vulkan, 0 = Grafikkarte ueber DirectML
 class AI {
-  constructor(dir, foxki) { this.dir = dir; this.foxki = foxki; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.onStep = () => {}; this.slow = 0; }
+  constructor(dir, foxki) { this.dir = dir; this.foxki = foxki; this.dev = null; this.cache = new Map(); this.maxPx = 1000000; this.rate = 0; this.onSize = () => {}; this.onStep = () => {}; this.slow = 0; this.lock = Promise.resolve(); this.par = +process.env.FOX_PAR || Math.min(8, Math.max(1, Math.floor(os.cpus().length / 4))); }
   get ort() { return this._o || (this._o = require('onnxruntime-node')); }
-  async session(level, scale, w, h) {
-    const dev = this.dev, cpu = dev === 'cpu', key = [level, scale, w, h, dev].join();
+  session(...a) { const r = this.lock.then(() => this._session(...a)); this.lock = r.catch(() => {}); return r; }
+  async _session(level, scale, w, h) {
+    const dev = this.dev, bin = path.join(this.dir, level + '.bin'), cpu = dev === 'ort', key = [level, scale, w, h, dev].join();
     if (this.cache.has(key)) return this.cache.get(key);
     await this.clear(); this.onSize(w * h); this.slow = -1;
-    const s = String(dev).startsWith('vk') ? new Vulkan(this.foxki, path.join(this.dir, level + '.bin'), w, h, scale, dev.slice(2))
+    const s = String(dev).startsWith('vk') ? new Vulkan(this.foxki, bin, w, h, scale, dev.slice(2))
+      : dev === 'cpu' ? new Pool(this.par, () => new Vulkan(this.foxki, bin, w, h, scale, -1, Math.max(1, Math.round(os.cpus().length / 2 / this.par))))
       : await this.ort.InferenceSession.create(path.join(this.dir, level + '-x' + scale + (cpu ? '-fp32' : '-fp16') + '.onnx'), {
         executionProviders: [cpu ? 'cpu' : { name: 'dml', deviceId: dev }], freeDimensionOverrides: { h, w }, enableMemPattern: false, executionMode: 'sequential', graphOptimizationLevel: 'all', logSeverityLevel: 3
       });
@@ -136,10 +147,11 @@ class AI {
   async clear() { for (const s of this.cache.values()) try { await s.release(); } catch (e) {} this.cache.clear(); }
   /** Geraet belasten wie im echten Betrieb und Tempo messen. Wirft einen Fehler, wenn es nicht sauber laeuft. */
   async test(dev) {
-    this.dev = dev; const cpu = dev === 'cpu', soft = !cpu && process.env.FOX_SOFTGPU, W = soft ? 96 : cpu ? 320 : 480, H = soft ? 54 : cpu ? 180 : 270, a = Buffer.alloc(W * H * 3, 90);
+    this.dev = dev; const cpu = dev === 'cpu' || dev === 'ort', par = dev === 'cpu' ? this.par : 1, soft = !cpu && process.env.FOX_SOFTGPU, W = soft ? 96 : cpu ? 320 : 480, H = soft ? 54 : cpu ? 180 : 270, a = Buffer.alloc(W * H * 3, 90);
     const grey = r => { let sum = 0, n = 0; for (let q = 0; q < r.length; q += 997) { sum += r[q]; n++; } sum /= n; if (!(Math.abs(sum - 90) < 12)) throw new Error('falsches Ergebnis (' + sum.toFixed(0) + ' statt 90)'); };
     let s = await this.session('mittel', 2, W, H); grey(await this.exec(s, a, W, H, 1));
-    let n = 0; const t = process.hrtime.bigint(), sec = () => Number(process.hrtime.bigint() - t) / 1e9; do { await this.exec(s, a, W, H, 1); n++; } while (n < 200 && sec() < (cpu ? 0.5 : 1.5));
+    let n = 0, t = process.hrtime.bigint(); const sec = () => Number(process.hrtime.bigint() - t) / 1e9; await Promise.all(Array.from({ length: cpu ? par * 2 : 0 }, () => this.exec(s, a, W, H, 1))).then(() => { t = process.hrtime.bigint(); });
+    do { await Promise.all(Array.from({ length: par }, () => this.exec(s, a, W, H, 1))); n += par; } while (n < 200 && sec() < (cpu ? 1 : 1.5));
     const rate = W * H * n / sec();
     if (!cpu) { // auch das groessere Modell mit unruhigem Bild, daran ist DirectML auf manchen AMD-Karten haengen geblieben
       s = await this.session('stark', 4, W, H); grey(await this.exec(s, a, W, H, 0.85)); const b = Buffer.alloc(a.length); for (let q = 0; q < b.length; q++) b[q] = (q * 7919 + (q >> 5) * 31) & 255;
@@ -150,7 +162,7 @@ class AI {
   /** weg: 'vulkan', 'dml' oder 'cpu' */
   async init(weg) {
     const found = [], errors = [];
-    if (weg === 'cpu') found.push({ dev: 'cpu', rate: await this.test('cpu') });
+    if (weg === 'cpu' || weg === 'ort') found.push({ dev: weg, rate: await this.test(weg) });
     else if (weg === 'dml') {
       if (process.platform !== 'win32') throw new Error('nur unter Windows');
       for (let d = 0; d < 4; d++) try { found.push({ dev: d, rate: await this.test(d) }); } catch (e) { errors.push('GPU ' + d + ': ' + String(e.message || e).slice(0, 200)); break; }
@@ -163,12 +175,12 @@ class AI {
     if (!found.length) throw new Error(errors.join(' / ') || 'keine Grafikkarte gefunden');
     found.sort((a, b) => b.rate - a.rate); const f = found[0]; this.dev = f.dev; this.rate = f.rate;
     // Windows bricht den Grafiktreiber nach 2 Sekunden Rechenzeit am Stueck ab: Stuecke so waehlen, dass eins nur etwa 0,08 s dauert
-    this.maxPx = weg === 'cpu' ? 1000000 : clamp(this.rate * 0.08, 30000, 1000000);
-    return { weg, dev: f.dev, name: f.name || '', rate: Math.round(f.rate), tile: Math.round(this.maxPx), found, errors };
+    this.maxPx = weg === 'ort' ? 1000000 : weg === 'cpu' ? 300000 : clamp(this.rate * 0.08, 30000, 1000000);
+    return { weg, dev: f.dev, par: weg === 'cpu' ? this.par : 1, name: f.name || '', rate: Math.round(f.rate), tile: Math.round(this.maxPx), found, errors };
   }
   async exec(s, buf, w, h, ki) {
     const t0 = Date.now(); let d;
-    if (s instanceof Vulkan) d = await s.run(buf, ki);
+    if (s instanceof Vulkan || s instanceof Pool) d = await s.run(buf, ki);
     else { const T = this.ort.Tensor; d = (await s.run({ in: new T('uint8', buf, [1, h, w, 3]), ki: new T('float32', new Float32Array([ki]), [1]) })).out.data; }
     this.slow = this.slow < 0 ? 0 : Date.now() - t0; // der erste Lauf zaehlt nicht, da wird noch uebersetzt
     return d;
@@ -176,7 +188,7 @@ class AI {
   /** Ein Bild (rgb24) verbessern; grosse Bilder in Kacheln, damit der Grafikspeicher reicht. */
   async frame(src, p) {
     const r = await this._frame(src, p);
-    if (this.slow > 400 && this.dev !== 'cpu' && this.maxPx > 60000) { this.maxPx /= 2; this.slow = 0; }
+    if (this.slow > 400 && this.dev !== 'cpu' && this.dev !== 'ort' && this.maxPx > 60000) { this.maxPx /= 2; this.slow = 0; }
     return r;
   }
   async _frame(src, p) {
@@ -185,18 +197,19 @@ class AI {
     while (tw * th > this.maxPx) { if (tw >= th) nx++; else ny++; tw = Math.min(w, even(Math.ceil((w + 2 * OV * (nx - 1)) / nx) + 1)); th = Math.min(h, even(Math.ceil((h + 2 * OV * (ny - 1)) / ny) + 1)); }
     const ses = await this.session(p.level, s, tw, th);
     if (nx * ny === 1) { const d = await this.exec(ses, src, w, h, p.ki); return Buffer.from(d.buffer, d.byteOffset, d.byteLength); }
-    const out = Buffer.allocUnsafe(w * h * 3 * s * s), t = Buffer.allocUnsafe(tw * th * 3);
+    const out = Buffer.allocUnsafe(w * h * 3 * s * s), jobs = [];
     const pos = (n, len, tile) => Array.from({ length: n }, (_, q) => (n === 1 ? 0 : Math.round((len - tile) * q / (n - 1))));
     const X = pos(nx, w, tw), Y = pos(ny, h, th);
     // Grenze zwischen zwei Kacheln: Mitte der Ueberlappung
     const cut = (P, q, tile, len) => [q ? (P[q] + P[q - 1] + tile) >> 1 : 0, q < P.length - 1 ? (P[q + 1] + P[q] + tile) >> 1 : len];
-    for (let yi = 0; yi < ny; yi++) for (let xi = 0; xi < nx; xi++) {
-      const x0 = X[xi], y0 = Y[yi]; for (let y = 0; y < th; y++) { const a = ((y0 + y) * w + x0) * 3; src.copy(t, y * tw * 3, a, a + tw * 3); }
+    const tile = async (xi, yi) => {
+      const t = Buffer.allocUnsafe(tw * th * 3), x0 = X[xi], y0 = Y[yi]; for (let y = 0; y < th; y++) { const a = ((y0 + y) * w + x0) * 3; src.copy(t, y * tw * 3, a, a + tw * 3); }
       const d = await this.exec(ses, t, tw, th, p.ki), b = Buffer.from(d.buffer, d.byteOffset, d.byteLength);
       const [xa, xb] = cut(X, xi, tw, w), [ya, yb] = cut(Y, yi, th, h);
       for (let y = ya * s; y < yb * s; y++) { const a = ((y - y0 * s) * tw * s + (xa - x0) * s) * 3; b.copy(out, (y * w * s + xa * s) * 3, a, a + (xb - xa) * s * 3); }
-    }
-    return out;
+    };
+    for (let yi = 0; yi < ny; yi++) for (let xi = 0; xi < nx; xi++) if (this.dev === 'cpu') jobs.push(tile(xi, yi)); else await tile(xi, yi);
+    await Promise.all(jobs); return out;
   }
 }
 
@@ -248,11 +261,15 @@ async function render(i, o, out, ai, onProgress, ctl) {
       const d = start('d', src.concat(['-map', '0:V:0', '-vf', pre(i, p), '-f', 'rawvideo', '-']), ['ignore', 'pipe', 'pipe']);
       const e = start('e', ['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', p.iw * p.scale + 'x' + p.ih * p.scale, '-r', i.rate, '-thread_queue_size', '8', '-i', '-'].concat(src, ['-map', '0:v', '-map', '1:a:0?', '-vf', post(p, o)], enc), ['pipe', 'ignore', 'pipe']);
       let dead = false; e.stdin.on('error', () => { dead = true; }); e.end.then(() => { dead = true; });
-      const it = frames(d.stdout, p.iw * p.ih * 3); let next = it.next(), t = 0;
+      const it = frames(d.stdout, p.iw * p.ih * 3), q = []; let next = it.next(), t = 0;
       for (;;) {
-        const f = await next; if (ctl.stopped) throw new Stopped(); if (f.done) break;
-        next = it.next(); next.catch(() => {}); // das naechste Bild schon lesen, waehrend die KI rechnet
-        const r = await ai.frame(f.value, p); if (ctl.stopped) throw new Stopped();
+        while (next && q.length < (ai.par || 1)) {
+          const f = await next; if (ctl.stopped) throw new Stopped(); if (f.done) { next = null; break; }
+          next = it.next(); next.catch(() => {}); // das naechste Bild schon lesen, waehrend die KI rechnet
+          const r = ai.frame(f.value, p); r.catch(() => {}); q.push(r);
+        }
+        if (!q.length) break;
+        const r = await q.shift(); if (ctl.stopped) throw new Stopped();
         if (dead) { await e.end; throw new Error(reason(errs.e)); }
         if (!e.stdin.write(r)) await Promise.race([new Promise(z => e.stdin.once('drain', z)), e.end]);
         done++; if (Date.now() - t > 250) { t = Date.now(); tell(); }

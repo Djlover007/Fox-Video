@@ -63,7 +63,7 @@ async function safe(m, a) {
 }
 const cardName = async () => { try { const l = (await app.getGPUInfo('complete')).gpuDevice || []; return l.map(g => ({ 4098: 'AMD', 4318: 'NVIDIA', 32902: 'Intel' }[g.vendorId])).filter((x, i, y) => x && y.indexOf(x) === i).join(' / '); } catch (e) { return ''; } };
 
-async function hwInfo(r) { const g = r.dev !== 'cpu' && r.dev !== 'aus'; return { ai: r.dev !== 'aus', gpu: g, via: { vulkan: 'Vulkan', dml: 'DirectML' }[r.weg] || '', rate: r.rate, card: g ? r.name || (await cardName()) : '', errors: r.errors, noGpu: !!cfg.noGpu }; }
+async function hwInfo(r) { const g = !['cpu', 'ort', 'aus'].includes(r.dev); return { ai: r.dev !== 'aus', gpu: g, via: { vulkan: 'Vulkan', dml: 'DirectML' }[r.weg] || '', rate: r.rate, card: g ? r.name || (await cardName()) : '', errors: r.errors, noGpu: !!cfg.noGpu }; }
 const outDir = () => cfg.folder || (SMOKE ? path.join(DATA, 'out') : path.join(app.getPath('videos'), 'Fox Video'));
 function outFile(info, test) {
   const b = path.join(outDir(), path.parse(info.name).name.slice(0, 120) + (test ? ' (Test)' : ' (Fox Video)')); let f = b + '.mp4';

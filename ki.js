@@ -11,5 +11,5 @@ const api = {
   },
   async frame(a) { const b = await ai.frame(Buffer.from(a.buf.buffer, a.buf.byteOffset, a.buf.byteLength), a.p); return { buf: b, tile: ai.maxPx }; }
 };
-process.on('message', ({ id, m, a }) => { chain = chain.then(() => api[m](a)).then(r => say({ id, r }), e => say({ id, err: String((e && e.message) || e) })); });
+process.on('message', ({ id, m, a }) => { const go = m === 'frame' && ai && ai.dev === 'cpu' ? api[m](a) : (chain = chain.then(() => api[m](a))); chain = chain.catch(() => {}); go.then(r => say({ id, r }), e => say({ id, err: String((e && e.message) || e) })); });
 process.on('disconnect', () => process.exit(0));

@@ -29,35 +29,39 @@ class Client {
   async init(noGpu, bad) {
     (bad || []).forEach(x => this.no.add(x)); const errors = []; let r = null;
     const test = async weg => {
-      try { return await this.ask('start', { models: this.models, foxki: this.foxki, weg }, 60000); }
+      try { return await this.ask('start', { models: this.models, foxki: this.foxki, weg }, process.env.FOX_SOFTGPU ? 150000 : 60000); }
       catch (e) {
         errors.push(weg + ': ' + e.message.slice(0, 250)); this.tell('log', 'Test ' + weg + ' fehlgeschlagen: ' + e.message.slice(0, 300) + ' · ' + this.step);
-        if (weg !== 'cpu' && /887A|Vulkan-Fehler|beendet|antwortet nicht/i.test(e.message)) { this.block(weg); await sleep(3000); }
+        if (weg !== 'cpu' && weg !== 'ort' && /887A|Vulkan-Fehler|beendet|antwortet nicht/i.test(e.message)) { this.block(weg); await sleep(3000); }
         return null;
       } finally { this.kill(); }
     };
     if (!noGpu) for (const weg of ['vulkan', 'dml']) if (!r && !this.no.has(weg)) r = await test(weg);
-    if (!r || (r.rate < 400000 && !process.env.FOX_SOFTGPU)) { const c = await test('cpu'); if (c && (!r || c.rate > r.rate)) r = c; }
+    if (!r || !process.env.FOX_SOFTGPU) { const c = (await test('cpu')) || (r ? null : await test('ort')); if (c && (!r || c.rate > r.rate * 0.8)) r = c; } // fast gleich schnell: Prozessor, der bleibt nicht haengen
     if (!r) r = { weg: 'aus', dev: 'aus', rate: 0, tile: 0, errors: [] };
-    r.errors = errors.concat(r.errors || []); this.dev = r.dev; this.weg = r.weg; this.tile = r.tile; this.bad = this.good = 0; return r;
+    r.errors = errors.concat(r.errors || []); this.dev = r.dev; this.weg = r.weg; this.tile = r.tile; this.par = r.par || 1; this.bad = this.good = 0; return r;
   }
   block(weg) { this.no.add(weg); this.tell('bad', weg); }
   async frame(buf, p) {
+    let own = 0;
     if (this.dev === 'aus' || this.dev === null) throw new Error('Die KI läuft auf diesem PC nicht.');
     for (;;) {
+      const cpu = this.dev === 'cpu' || this.dev === 'ort';
       try {
-        if (!this.kid) await this.ask('start', { models: this.models, foxki: this.foxki, dev: this.dev, tile: this.tile }, 60000);
-        const r = await this.ask('frame', { buf, p }, this.dev === 'cpu' ? 600000 : 60000);
+        if (!this.kid) this.begin = this.ask('start', { models: this.models, foxki: this.foxki, dev: this.dev, tile: this.tile }, 60000);
+        await this.begin;
+        const r = await this.ask('frame', { buf, p }, cpu ? 600000 : 60000);
         this.tile = r.tile; if (++this.good >= 200) this.bad = 0;
         return Buffer.from(r.buf.buffer, r.buf.byteOffset, r.buf.byteLength);
       } catch (e) {
         if (e.cancel) throw e;
-        this.kill(); this.good = 0; this.bad++;
+        if (!cpu) this.kill(); // auf dem Prozessor rechnen mehrere Bilder zugleich, dort startet nur der abgestuerzte Teil neu
+        this.good = 0; this.bad++;
         this.tell('log', 'Aussetzer ' + this.bad + ' (' + this.weg + ', Stück ' + Math.round(this.tile) + ', x' + p.scale + '): ' + e.message.slice(0, 200));
-        if (this.dev === 'cpu') { if (this.bad > 2) throw new Error('Die KI konnte das Bild nicht berechnen: ' + e.message.slice(0, 160)); continue; }
+        if (cpu) { if (++own > 2) throw new Error('Die KI konnte das Bild nicht berechnen: ' + e.message.slice(0, 160)); continue; }
         // Windows schaltet nach mehreren Aussetzern in einer Minute ganz ab: nur einmal nochmal versuchen, dann den naechsten Weg nehmen
         await sleep(4000);
-        if (this.bad > 1) { this.block(this.weg); const r = await this.init(false); this.tell('switch', r); this.tell('note', r.dev === 'cpu' ? 'Die Grafikkarte macht nicht mit. Es geht mit dem Prozessor weiter.' : 'Die KI nutzt jetzt einen anderen Weg zur Grafikkarte.'); continue; }
+        if (this.bad > 1) { this.block(this.weg); const r = await this.init(false); this.tell('switch', r); this.tell('note', /cpu|ort/.test(r.dev) ? 'Die Grafikkarte macht nicht mit. Es geht mit dem Prozessor weiter.' : 'Die KI nutzt jetzt einen anderen Weg zur Grafikkarte.'); continue; }
         this.tile = Math.max(30000, this.tile / 2); this.tell('note', 'Die Grafikkarte hatte einen Aussetzer. Es geht gleich beim selben Bild weiter.');
       }
     }

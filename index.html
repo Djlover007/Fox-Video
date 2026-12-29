@@ -253,8 +253,8 @@ $('#test').onclick = async () => { stop = false; const i = cur.info, from = Math
 
 // ---------- Einstellungen ----------
 function showHw(h) {
-  hw = h; if (!h.ai) opt.ai = 'aus'; $('#hw').textContent = !h.ai ? 'KI läuft auf diesem PC nicht, Filter gehen' : h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor (langsam)';
-  $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') + (h.via ? ' über ' + h.via : '') : h.noGpu ? 'Ausgeschaltet. Mit Grafikkarte geht es viel schneller.' : 'Läuft gerade nicht über die Grafikkarte. Aus- und wieder einschalten prüft neu, auch nach einem Treiber-Update.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
+  hw = h; if (!h.ai) opt.ai = 'aus'; $('#hw').textContent = !h.ai ? 'KI läuft auf diesem PC nicht, Filter gehen' : h.gpu ? 'KI läuft auf der Grafikkarte' + (h.card ? ' (' + h.card + ')' : '') : 'KI läuft auf dem Prozessor';
+  $('#sg').textContent = h.gpu ? 'Aktiv' + (h.card ? ': ' + h.card : '') + (h.via ? ' über ' + h.via : '') : h.noGpu ? 'Ausgeschaltet. Die KI läuft auf dem Prozessor.' : 'Die KI läuft auf dem Prozessor, das ist hier schneller oder stabiler. Nach einem Treiber-Update: aus- und wieder einschalten, dann wird neu geprüft.' + (h.errors && h.errors[0] ? '\n' + h.errors[0].slice(0, 160) : '');
   if (h.ai && (!h.gpu || h.rate < 3e6) && !mem('opt')) opt.ai = 'schnell'; draw(); if (cur && !cur.seen) preview(0);
 }
 let upd = '';
