@@ -455,7 +455,7 @@ public class VideoPlugin extends Plugin {
         final boolean noAi = p.useAi();
         getActivity().runOnUiThread(() -> {
             try {
-                film = new LiveDialog(getActivity(), c.getString("file", ""), p, c.getDouble("t", 0.0), c.getString("res", ""), from, len > 0 ? Math.min(dur, from + len) : dur, noAi, (t, err) -> {
+                film = new LiveDialog(getActivity(), c.getString("file", ""), p, c.getDouble("t", 0.0), c.getString("res", ""), from, len > 0 ? Math.min(dur, from + len) : dur, c.getInt("dw", 0), c.getInt("dh", 0), noAi, (t, err) -> {
                     film = null;
                     if (err != null) {
                         c.reject(err);

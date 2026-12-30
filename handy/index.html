@@ -192,7 +192,7 @@ let hinweis = false;
 $('#lv').onclick = async () => {
   if (!cur || !cur.info || running) return; const x = cur, d = x.st === 'ok' && x.r, b = $('#lv'); b.disabled = true;
   if (opt.ai !== 'aus' && !d && !hinweis) { hinweis = true; toast('Live siehst du alles außer der KI.'); }
-  try { const r = await V.live({ file: x.info.file, dur: x.info.dur, t: x.info.dur * $('#pos').value / 1000, opt, res: d ? x.r.out : '', from: d ? x.r.from || 0 : 0, len: d ? x.r.len || 0 : 0 }); if (x === cur) { $('#pos').value = r.t / x.info.dur * 1000; showTime(); preview(0); } }
+  try { const r = await V.live({ file: x.info.file, dur: x.info.dur, dw: x.info.dw, dh: x.info.dh, t: x.info.dur * $('#pos').value / 1000, opt, res: d ? x.r.out : '', from: d ? x.r.from || 0 : 0, len: d ? x.r.len || 0 : 0 }); if (x === cur) { $('#pos').value = r.t / x.info.dur * 1000; showTime(); preview(0); } }
   catch (e) { toast(msg(e)); log('Live', msg(e), x.name); } b.disabled = !!running;
 };
 const showTime = () => { if (cur && cur.info) $('#time').textContent = clock(cur.info.dur * $('#pos').value / 1000) + ' / ' + clock(cur.info.dur); };

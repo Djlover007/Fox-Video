@@ -71,15 +71,18 @@ final class LiveDialog extends Dialog {
     private long lastRedraw;
     private int frames;
 
-    LiveDialog(Activity act, String file, Plan plan, double t, String res, double from, double to, boolean noAi, Done done) {
-        super(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+    LiveDialog(Activity act, String file, Plan plan, double t, String res, double from, double to, int w, int hh, boolean noAi, Done done) {
+        super(act, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
         this.done = done;
+        vw = w; // mit Filtern meldet der Player die Bildgroesse nicht
+        vh = hh;
         this.from = from;
         this.to = to;
         this.two = res != null && !res.isEmpty();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Context c = getContext();
         FrameLayout root = new FrameLayout(c);
+        root.setBackgroundColor(Color.BLACK);
         stage = new Stage(c);
         root.addView(stage, new FrameLayout.LayoutParams(-1, -1));
         TextureView va = new TextureView(c);
@@ -122,7 +125,9 @@ final class LiveDialog extends Dialog {
         time = new TextView(c);
         time.setTextColor(Color.WHITE);
         time.setTextSize(13);
-        ctl.addView(time);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.setMarginStart(dp(8));
+        ctl.addView(time, tp);
         root.addView(ctl, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -162,7 +167,7 @@ final class LiveDialog extends Dialog {
         p.addListener(new Player.Listener() {
             @Override
             public void onVideoSizeChanged(VideoSize s) {
-                if (s.width > 0 && s.height > 0 && (p == a || vw == 0)) {
+                if (s.width > 0 && s.height > 0 && vw <= 0) {
                     vw = Math.round(s.width * s.pixelWidthHeightRatio);
                     vh = s.height;
                     stage.requestLayout();
