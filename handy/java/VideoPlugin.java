@@ -76,6 +76,7 @@ public class VideoPlugin extends Plugin {
     private volatile PluginCall job;
     private long lastTick;
     private int stillNo;
+    private final java.util.Set<String> dropped = Collections.synchronizedSet(new java.util.HashSet<>());
 
     // ---------------- Videos hereinholen ----------------
     @Override
@@ -141,7 +142,8 @@ public class VideoPlugin extends Plugin {
 
     @PluginMethod
     public void pick(PluginCall c) {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"video/*", "application/octet-stream", "application/vnd.rn-realmedia", "application/mxf"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(c, i, "picked");
     }
 
@@ -190,7 +192,12 @@ public class VideoPlugin extends Plugin {
     @PluginMethod
     public void open(final PluginCall c) {
         final String u = c.getString("file", "");
+        dropped.remove(u);
         bg.execute(() -> {
+            if (dropped.remove(u)) {
+                c.reject("§Abgebrochen");
+                return;
+            }
             MediaMetadataRetriever m = new MediaMetadataRetriever();
             try {
                 Uri uri = Uri.parse(u);
@@ -214,22 +221,47 @@ public class VideoPlugin extends Plugin {
                     name = f.getName();
                     size = f.length();
                 }
-                String no = "Dieses Format kann dein Handy nicht lesen. Am PC mit Fox Video für Windows geht es.";
-                try {
-                    m.setDataSource(getContext(), uri);
-                } catch (SecurityException e) {
-                    c.reject("Kein Zugriff mehr auf das Video. Wähl es nochmal aus.");
-                    return;
-                } catch (RuntimeException e) {
-                    c.reject(no);
-                    return;
+                boolean conv = c.getBoolean("force", false);
+                String play = u;
+                if (!conv) {
+                    try {
+                        m.setDataSource(getContext(), uri);
+                        conv = val(num(m, MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 0) <= 0 || frame(m, 0) == null;
+                    } catch (SecurityException e) {
+                        c.reject("Kein Zugriff mehr auf das Video. Wähl es nochmal aus.");
+                        return;
+                    } catch (RuntimeException e) {
+                        conv = true;
+                    }
+                }
+                if (conv) {
+                    RunService.start(getContext());
+                    final String nm = name;
+                    File f;
+                    try {
+                        f = Convert.run(getContext(), u, size, p -> {
+                            notifyListeners("convert", new JSObject().put("file", u).put("pct", p));
+                            RunService.progress(getContext(), nm, p, "Wird umgewandelt · " + p + " %");
+                        });
+                    } finally {
+                        later();
+                    }
+                    play = Uri.fromFile(f).toString();
+                    uri = Uri.fromFile(f);
+                    try {
+                        m.release();
+                    } catch (Exception e) {
+                        // egal
+                    }
+                    m = new MediaMetadataRetriever();
+                    m.setDataSource(f.getPath());
                 }
                 int w = (int) val(num(m, MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), 0);
                 int h = (int) val(num(m, MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), 0);
                 double dur = val(num(m, MediaMetadataRetriever.METADATA_KEY_DURATION), 0) / 1000;
                 Bitmap b = frame(m, dur * .3);
                 if (w <= 0 || h <= 0 || b == null) {
-                    c.reject(no);
+                    c.reject("In dieser Datei ist kein lesbares Bild.");
                     return;
                 }
                 if ((b.getWidth() > b.getHeight()) != (w > h) && b.getWidth() != b.getHeight()) {
@@ -237,7 +269,7 @@ public class VideoPlugin extends Plugin {
                     w = h;
                     h = x;
                 }
-                o.put("file", u).put("name", name).put("size", size).put("dw", w).put("dh", h).put("dur", dur).put("fps", fps(uri, m, dur))
+                o.put("file", play).put("conv", conv).put("name", name).put("size", size).put("dw", w).put("dh", h).put("dur", dur).put("fps", fps(uri, m, dur))
                     .put("audio", !num(m, MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO).isEmpty());
                 c.resolve(new JSObject().put("info", o).put("auto", auto(m, dur)));
             } catch (Throwable e) {
@@ -250,6 +282,20 @@ public class VideoPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    /** Video aus der Liste genommen: Umwandlung abbrechen, umgewandelte Datei loeschen. */
+    @PluginMethod
+    public void drop(PluginCall c) {
+        String f = c.getString("file", "");
+        if (f == null || f.isEmpty()) {
+            dropped.add(c.getString("src", ""));
+        }
+        Convert.cancel(c.getString("src", ""));
+        if (f != null && f.matches("file://.*/cache/fx-um\\d+\\.mp4")) {
+            new File(getContext().getCacheDir(), Uri.parse(f).getLastPathSegment()).delete();
+        }
+        c.resolve();
     }
 
     private double fps(Uri uri, MediaMetadataRetriever m, double dur) {
@@ -503,13 +549,21 @@ public class VideoPlugin extends Plugin {
                         tr = null;
                         out.delete();
                         boolean sound = String.valueOf(e.getMessage()).toLowerCase(Locale.US).contains("audio") || String.valueOf(e.codecInfo).toLowerCase(Locale.US).contains("audio");
+                        if (sound && !mute && !stopped && !c.getBoolean("conv", false)) {
+                            fail(c, "§FORMAT"); // die Oberflaeche wandelt dann um, so bleibt der Ton erhalten
+                            return;
+                        }
                         if (sound && !mute && !stopped) {
                             export(c, p, true); // Ton nicht lesbar: lieber stumm als gar nicht
                             return;
                         }
                         String t = text(e);
                         if (e.errorCode == ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED || e.errorCode == ExportException.ERROR_CODE_DECODER_INIT_FAILED) {
-                            t = "Dieses Format kann dein Handy nicht lesen. Am PC mit Fox Video für Windows geht es.";
+                            t = "Dieses Format kann dein Handy nicht lesen.";
+                            if (!c.getBoolean("conv", false) && !stopped) {
+                                fail(c, "§FORMAT");
+                                return;
+                            }
                         } else if (e.errorCode == ExportException.ERROR_CODE_ENCODER_INIT_FAILED || e.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED) {
                             t = "Diese Größe schafft dein Handy nicht. Nimm eine kleinere.";
                         }

@@ -10,6 +10,8 @@ rm -rf "$T/ncnn-android" && unzip -q "$T/ncnn-android.zip" -d "$T/ncnn-android"
 export NCNN_ROOT="$T/ncnn-android/ncnn-20261020-android-vulkan"
 NDK_VERSION=$(ls "$ANDROID_HOME/ndk" | sort -V | tail -1); export NDK_VERSION
 echo "NDK $NDK_VERSION"
+export NDK="$ANDROID_HOME/ndk/$NDK_VERSION" FF_OUT="${FF_OUT:-$T/ffmpeg-android}"
+bash ffmpeg.sh "$FF_OUT" ${ABIS//,/ }
 rm -rf www android icons && mkdir -p www && sed "s#__REPO__#$2#" index.html > www/index.html
 npm install --no-audit --no-fund
 npx cap add android
@@ -20,4 +22,4 @@ npx cap sync android
 chmod +x android/gradlew
 (cd android && ./gradlew assembleDebug --console=plain -q)
 cp android/app/build/outputs/apk/debug/app-debug.apk FoxVideo.apk
-ls -la FoxVideo.apk; unzip -l FoxVideo.apk | grep -E 'libfoxki|ki/'
+ls -la FoxVideo.apk; unzip -l FoxVideo.apk | grep -E 'libfoxki|libffmpeg|ki/'

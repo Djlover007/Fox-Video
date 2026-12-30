@@ -8,6 +8,8 @@ for (const f of fs.readdirSync('java')) fs.copyFileSync(path.join('java', f), pa
 fs.mkdirSync(path.join(M, 'assets', 'ki'), { recursive: true });
 for (const l of ['wenig', 'mittel', 'stark']) fs.copyFileSync(path.join('..', 'models', l + '.bin'), path.join(M, 'assets', 'ki', l + '.bin'));
 
+for (const a of (process.env.ABIS || 'arm64-v8a,armeabi-v7a').split(',')) { const d = path.join(M, 'jniLibs', a); fs.mkdirSync(d, { recursive: true }); fs.copyFileSync(path.join(process.env.FF_OUT, a, 'libffmpeg.so'), path.join(d, 'libffmpeg.so')); }
+
 const mf = path.join(M, 'AndroidManifest.xml'); let x = fs.readFileSync(mf, 'utf8');
 const P = ['INTERNET', 'REQUEST_INSTALL_PACKAGES', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS', 'WAKE_LOCK'];
 x = rep(x, '</manifest>', P.filter(p => !x.includes('permission.' + p + '"')).map(p => '    <uses-permission android:name="android.permission.' + p + '" />\n').join('') +
@@ -32,6 +34,7 @@ g = rep(g, /^android\s*\{\s*\n/m, `android {
     signingConfigs { debug { storeFile file('fox-debug.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' } }
     externalNativeBuild { cmake { path file('../../native/CMakeLists.txt') } }
     androidResources { noCompress 'bin' }
+    packagingOptions { jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/libffmpeg.so'] } }
 `, 'build.gradle');
 g = rep(g, /defaultConfig\s*\{\s*\n/, m => m + `        ndk { abiFilters ${abis} }
         externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static', '-DNCNN_ROOT=${nc}', '-DFOXKI_DIR=${path.resolve('..', 'foxki').replace(/\\/g, '/')}', '-DCMAKE_BUILD_TYPE=Release'; cppFlags '-O2' } }

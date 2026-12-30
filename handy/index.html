@@ -95,7 +95,7 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
   <div class="r"><div><b>App-Update</b><small id="su"></small></div><button class="btn" id="up">Suchen</button></div>
   <div class="r"><div><b>Speicherort</b><small>Galerie, Ordner „Movies/Fox Video“</small></div></div>
   <div class="r"><div><b>Protokoll</b><small>Hilft bei der Fehlersuche. Kopieren und in den Chat einfügen.</small></div><button class="btn" id="lg">Kopieren</button></div>
-  <div class="r"><div><b>KI und Werkzeuge</b><small>Real-ESRGAN (Xintao Wang, BSD-3), ncnn (Tencent, BSD-3), Media3 (Google, Apache 2.0). Alles läuft auf deinem Handy, deine Videos werden nicht hochgeladen.</small></div></div>
+  <div class="r"><div><b>KI und Werkzeuge</b><small>Real-ESRGAN (Xintao Wang, BSD-3), ncnn (Tencent, BSD-3), Media3 (Google, Apache 2.0) und FFmpeg (LGPL 2.1, ffmpeg.org). Alles läuft auf deinem Handy, deine Videos werden nicht hochgeladen.</small></div></div>
   <button class="btn pri" id="dc" style="width:100%">Fertig</button></dialog>
 <div id="toast" role="status"><span></span></div>
 <script>
@@ -142,12 +142,12 @@ function draw() {
 function list() {
   $('#list').innerHTML = items.map(x => {
     let s = '', c = '', a = '', m = '';
-    if (x.st === 'load') s = 'Wird gelesen …'; else if (x.st === 'wait') s = 'Wartet'; else if (x.st === 'err') { s = esc(x.err); c = 'bad'; }
+    if (x.st === 'load') s = x.conv === undefined ? 'Wird gelesen …' : 'Altes Format, wird umgewandelt · ' + x.conv + ' %'; else if (x.st === 'wait') s = 'Wartet'; else if (x.st === 'err') { s = esc(x.err); c = 'bad'; }
     else if (x.st === 'run') s = x.p ? Math.floor(x.p.pct) + ' %' + (x.p.eta >= 0 ? ' · noch ' + clock(x.p.eta) : '') + ' · ' + x.p.fps.toFixed(1).replace('.', ',') + ' Bilder/s' : 'Startet …';
     else if (x.st === 'ok') { s = (x.test ? 'Test fertig' : 'Fertig') + ' · ' + mb(x.r.size) + ' · in ' + clock(x.r.secs) + (x.r.mute && x.info.audio ? ' · ohne Ton' : ''); c = 'good'; m = '<div class="more"><button class="btn" data-a="play"><svg class="i"><use href="#play"/></svg>Ansehen</button><button class="btn" data-a="share"><svg class="i"><use href="#share"/></svg>Teilen</button></div>'; }
     else s = x.info.dw + ' × ' + x.info.dh + ' · ' + clock(x.info.dur) + ' · ' + mb(x.info.size);
     if (x.st !== 'run') a = '<button class="btn ic" data-a="del" aria-label="Aus der Liste nehmen"><svg class="i"><use href="#x"/></svg></button>';
-    return '<div class="it' + (x === cur ? ' sel' : '') + '" data-id="' + x.id + '"><button class="n" data-a="sel"><b>' + esc(x.name) + '</b><small class="' + c + '">' + s + '</small></button><div class="a">' + a + '</div>' + m + (x.st === 'run' ? '<div class="prog"><i style="width:' + (x.p ? x.p.pct : 0) + '%"></i></div>' : '') + '</div>';
+    return '<div class="it' + (x === cur ? ' sel' : '') + '" data-id="' + x.id + '"><button class="n" data-a="sel"><b>' + esc(x.name) + '</b><small class="' + c + '">' + s + '</small></button><div class="a">' + a + '</div>' + m + (x.st === 'run' || (x.st === 'load' && x.conv !== undefined) ? '<div class="prog"><i style="width:' + (x.st === 'load' ? x.conv : x.p ? x.p.pct : 0) + '%"></i></div>' : '') + '</div>';
   }).join('');
 }
 function busy(t) { $('#busy').hidden = !t; if (t) $('#busy span').textContent = t; }
@@ -178,7 +178,7 @@ async function doStill() {
   if (!cur || !cur.info || running || !hw) return; if (stillBusy) { stillAgain = true; return; }
   const me = cur; stillBusy = true; busy('Vorschau wird berechnet …');
   try {
-    const r = await V.still({ file: me.file, opt, t: me.info.dur * $('#pos').value / 1000 });
+    const r = await V.still({ file: me.info.file, opt, t: me.info.dur * $('#pos').value / 1000 });
     if (me === cur) {
       const a = new Image(), b = new Image(), u1 = Capacitor.convertFileSrc(r.before), u2 = Capacitor.convertFileSrc(r.after); await Promise.all([load(a, u1), load(b, u2)]);
       if (imgW !== r.W || imgH !== r.H) { if (view && !view.fit && imgW) view.s /= r.W / imgW; else view = null; imgW = r.W; imgH = r.H; }
@@ -195,7 +195,7 @@ async function add(files) {
   const neu = files.map(f => ({ id: ++seq, file: f, name: 'Video', st: 'load', info: null })); items.push(...neu); draw(); if (neu.length && !cur) busy('Video wird gelesen …');
   for (const x of neu) {
     try { const r = await V.open({ file: x.file }); if (!items.includes(x)) continue; x.info = r.info; x.name = r.info.name; x.auto = r.auto; x.st = running ? 'wait' : ''; if (first) { first = false; select(x); } }
-    catch (e) { x.st = 'err'; x.err = msg(e); log('Öffnen', x.err); }
+    catch (e) { x.st = 'err'; x.err = msg(e); log('Öffnen', x.err, x.name); }
     draw();
   }
   if (!stillBusy) busy('');
@@ -207,10 +207,11 @@ function select(x) {
 $('#list').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const x = items.find(q => q.id === +b.closest('.it').dataset.id); if (!x) return;
   const a = b.dataset.a; if (a === 'sel') select(x); else if (a === 'play' || a === 'share') V[a]({ file: x.r.out }).catch(q => toast(msg(q)));
-  else if (a === 'del') { items = items.filter(q => q !== x); if (x === cur && !running) { cur = null; $('#cmp').hidden = true; const n = items.find(q => q.info); if (n) select(n); } draw(); }
+  else if (a === 'del') { items = items.filter(q => q !== x); V.drop({ src: x.file, file: x.info ? x.info.file : '' }); if (x === cur && !running) { cur = null; $('#cmp').hidden = true; const n = items.find(q => q.info); if (n) select(n); } draw(); }
 };
 const pick = () => V.pick().then(r => add(r.files)).catch(e => toast(msg(e))); $('#add').onclick = $('#pick').onclick = pick;
 const incoming = () => V.shared().then(r => { if (r.files.length) add(r.files); }); V.addListener('files', incoming);
+V.addListener('convert', p => { const x = items.find(q => q.file === p.file); if (x) { x.conv = p.pct; list(); if (!cur || x === running) busy('Wird umgewandelt … ' + p.pct + ' %'); } });
 
 // ---------- Regler ----------
 function changed(k) { if (LIGHT.includes(k)) { if (cur) cur.light = Object.fromEntries(LIGHT.map(q => [q, opt[q]])); } else keep('opt', Object.fromEntries(KEEP.map(q => [q, opt[q]]))); items.forEach(x => { if (x.st === 'ok' && (x === cur || !LIGHT.includes(k))) x.st = ''; }); draw(); preview(); }
@@ -221,14 +222,20 @@ $('#pos').oninput = () => { showTime(); preview(); };
 
 // ---------- Rechnen ----------
 V.addListener('progress', p => { if (running) { running.p = p; list(); } });
+const send = (x, extra) => V.render(Object.assign({ file: x.info.file, conv: !!x.info.conv, name: x.name, dur: x.info.dur, fps: x.info.fps, dw: x.info.dw, dh: x.info.dh, opt: Object.assign({}, opt, x.light || x.auto) }, extra));
+async function rend(x, extra) {
+  try { return await send(x, extra); } catch (e) { if (e.message !== '§FORMAT') throw e; }
+  // Android kann es zwar oeffnen, aber nicht verarbeiten: umwandeln und nochmal
+  busy('Wird umgewandelt …'); const r = await V.open({ file: x.file, force: true }); if (stop) throw new Error('§Abgebrochen'); x.info = r.info; log('Umgewandelt', x.name); return send(x, extra);
+}
 async function one1(x, extra) {
   running = x; x.st = 'run'; x.p = null; x.test = !!extra; draw(); busy(extra ? 'Test wird berechnet …' : 'Video wird verbessert …'); $('main').scrollTop = 0;
-  try { x.r = await V.render(Object.assign({ file: x.file, name: x.name, dur: x.info.dur, fps: x.info.fps, dw: x.info.dw, dh: x.info.dh, opt: Object.assign({}, opt, x.light || x.auto) }, extra)); x.st = 'ok'; log('Fertig', x.r, opt); }
+  try { x.r = await rend(x, extra); x.st = 'ok'; log('Fertig', x.r, opt); }
   catch (e) { if (/^§/.test(e.message) || stop) x.st = ''; else { x.st = 'err'; x.err = msg(e); log('Fehler', x.err, opt, x.info.dw + 'x' + x.info.dh); } }
   running = null; busy(''); draw();
 }
 $('#go').onclick = async () => {
-  if (running) { stop = true; $('#go').disabled = true; return V.stop(); }
+  if (running) { stop = true; $('#go').disabled = true; V.drop({ src: running.file }); return V.stop(); }
   stop = false; if (!items.some(x => x.info && x.st === '')) cur.st = ''; items.forEach(x => { if (x.info && x.st === '') x.st = 'wait'; }); let n = 0, bad = 0;
   for (let x; !stop && (x = items.find(q => q.st === 'wait'));) { await one1(x); if (x.st === 'ok') n++; else if (x.st === 'err') bad++; }
   items.forEach(x => { if (x.st === 'wait') x.st = ''; }); draw(); if (cur && !cur.seen) preview(0);
