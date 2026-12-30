@@ -48,6 +48,15 @@ final class Plan {
         return noise == 3 ? "stark" : noise == 2 ? "mittel" : "wenig";
     }
 
+    /** Fuer die laufende Vorschau: nicht groesser als noetig. */
+    void limit(int s) {
+        double f = s / (double) Math.min(outW, outH);
+        if (f < 1) {
+            outW = even(outW * f);
+            outH = even(outH * f);
+        }
+    }
+
     /** w x h: Bild, wie man es sieht (schon gedreht). */
     void sizes(int w, int h) {
         int s = Math.min(w, h);

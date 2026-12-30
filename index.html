@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' file: data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' file: data:; media-src blob:">
 <title>Fox Video</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Figtree:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
 <style>
@@ -35,7 +35,7 @@ header{display:flex;align-items:center;gap:12px;padding:12px 20px}
 .drop svg.f{width:96px;height:96px}.drop h1{font:800 28px/1.15 var(--disp);margin:0;letter-spacing:-.01em}.drop p{margin:0;color:#b5b5bf;max-width:44ch}
 body.over .stage{outline:3px dashed var(--accent);outline-offset:-10px}
 #cmp{position:absolute;inset:0;touch-action:none;cursor:grab}
-#cmp .lay{position:absolute;inset:0;overflow:hidden}#cmp img{position:absolute;left:0;top:0;transform-origin:0 0;-webkit-user-drag:none;pointer-events:none}
+#cmp .lay{position:absolute;inset:0;overflow:hidden}#cmp canvas{display:none}#cmp.live img{visibility:hidden}#cmp.live canvas{display:block}#cmp img,#cmp canvas{position:absolute;left:0;top:0;transform-origin:0 0;-webkit-user-drag:none;pointer-events:none}
 #bar{position:absolute;top:0;bottom:0;width:36px;margin-left:-18px;cursor:ew-resize;border:0;background:none;padding:0}
 #bar::before{content:'';position:absolute;left:17px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6)}
 #bar span{position:absolute;top:50%;left:0;width:36px;height:36px;margin-top:-18px;border-radius:50%;background:#fff;color:#17130f;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.5)}
@@ -76,7 +76,7 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
 <symbol id="gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
 <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 <symbol id="lr" viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5"/></symbol><symbol id="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
-<symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol><symbol id="ton" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol><symbol id="stumm" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9.5l5 5M22 9.5l-5 5"/></symbol><symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
 </defs></svg>
 <div id="splash" aria-hidden="true"><div class="logo"><svg><use href="#fox"/></svg></div><b>Fox Video</b><small>Design by <span>Mr.Fox</span></small></div>
 <header><div class="logo"><svg aria-hidden="true"><use href="#fox"/></svg></div><div class="brand"><b>Fox Video</b><small>Design by <span>Mr.Fox</span></small></div>
@@ -85,10 +85,10 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
   <section class="left">
     <div class="stage" id="stage">
       <div class="drop" id="drop"><svg class="f" aria-hidden="true"><use href="#fox"/></svg><h1>Zieh ein Video hier rein</h1><p>Fox Video macht es schärfer, entfernt Rauschen und holt Licht und Farben zurück. Dein Original bleibt unverändert.</p><button class="btn pri" id="pick">Video auswählen</button></div>
-      <div id="cmp" hidden><div class="lay"><img id="ib" alt="Vorher"></div><div class="lay" id="la"><img id="ia" alt="Nachher"></div><span class="tag" style="left:12px">Vorher</span><span class="tag" style="right:12px">Nachher</span><button id="bar" role="slider" aria-label="Vorher und Nachher vergleichen" aria-valuemin="0" aria-valuemax="100"><span><svg class="i"><use href="#lr"/></svg></span></button></div>
+      <div id="cmp" hidden><div class="lay"><img id="ib" alt="Vorher"><canvas id="cb"></canvas></div><div class="lay" id="la"><img id="ia" alt="Nachher"><canvas id="ca"></canvas></div><span class="tag" style="left:12px">Vorher</span><span class="tag" id="ta" style="right:12px">Nachher</span><button id="bar" role="slider" aria-label="Vorher und Nachher vergleichen" aria-valuemin="0" aria-valuemax="100"><span><svg class="i"><use href="#lr"/></svg></span></button></div>
       <div id="busy" hidden><i class="spin"></i><span></span></div>
     </div>
-    <div class="tools" id="tools" hidden><input type="range" id="pos" min="0" max="1000" value="300" aria-label="Stelle im Video"><span class="time" id="time"></span><button class="btn" id="zoom">1:1 ansehen</button></div>
+    <div class="tools" id="tools" hidden><button class="btn pri" id="lv" title="Leertaste"><svg class="i"><use href="#play"/></svg><span>Film abspielen</span></button><button class="btn ic" id="mu"><svg class="i"><use href="#ton"/></svg></button><input type="range" id="pos" min="0" max="1000" value="300" aria-label="Stelle im Video"><span class="time" id="time"></span><button class="btn" id="zoom">1:1 ansehen</button></div>
     <div id="list" aria-label="Videos"></div>
   </section>
   <aside class="panel"><div class="scroll" id="ctl" inert>
@@ -134,7 +134,7 @@ function secs(i) { // grobe Schaetzung aus dem Geschwindigkeitstest
 // ---------- Anzeige ----------
 function draw() {
   const i = cur && cur.info, lock = !i || !!running;
-  $('#ctl').inert = lock; $('#drop').hidden = !!items.length; $('#tools').hidden = !i; $('#pos').disabled = !!running;
+  $('#lv').disabled = $('#mu').disabled = lock; $('#ctl').inert = lock; $('#drop').hidden = !!items.length; $('#tools').hidden = !i; $('#pos').disabled = !!running;
   document.querySelectorAll('.seg').forEach(s => s.querySelectorAll('button').forEach(b => {
     b.setAttribute('aria-pressed', String(opt[s.dataset.k]) === b.dataset.v);
     if (s.dataset.k === 'ai') b.disabled = !!hw && !hw.ai && b.dataset.v !== 'aus';
@@ -169,7 +169,7 @@ function place() {
   const st = $('#cmp'), w = st.clientWidth, h = st.clientHeight; if (!imgW || !w) return;
   const fit = Math.min(w / imgW, h / imgH); if (!view) view = { s: fit, x: (w - imgW * fit) / 2, y: (h - imgH * fit) / 2, fit: true };
   const ax = (v, len, box) => len <= box ? (box - len) / 2 : Math.min(0, Math.max(box - len, v)); view.x = ax(view.x, imgW * view.s, w); view.y = ax(view.y, imgH * view.s, h);
-  for (const e of [$('#ib'), $('#ia')]) { e.style.width = imgW + 'px'; e.style.height = imgH + 'px'; e.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.s + ')'; }
+  for (const e of [$('#ib'), $('#ia'), $('#cb'), $('#ca')]) { e.style.width = imgW + 'px'; e.style.height = imgH + 'px'; e.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.s + ')'; }
   const l = Math.max(0, view.x), r = Math.min(w, view.x + imgW * view.s), px = l + (r - l) * split / 100;
   $('#la').style.clipPath = 'inset(0 0 0 ' + px + 'px)'; $('#bar').style.left = px + 'px'; $('#bar').setAttribute('aria-valuenow', Math.round(split)); $('#zoom').textContent = view.fit ? '1:1 ansehen' : 'Ganzes Bild';
 }
@@ -188,18 +188,55 @@ new ResizeObserver(() => { if (view && view.fit) view = null; place(); }).observ
 const load = (img, src) => new Promise((r, j) => { img.onload = r; img.onerror = () => j(new Error('Vorschau konnte nicht geladen werden')); img.src = src; });
 function preview(ms) { clearTimeout(stillT); stillT = setTimeout(doStill, ms === undefined ? 250 : ms); }
 async function doStill() {
-  if (!cur || !cur.info || running || !hw) return; if (stillBusy) { stillAgain = true; return; }
+  if (!cur || !cur.info || running || !hw || L) return; if (stillBusy) { stillAgain = true; return; }
   const me = cur; stillBusy = true; busy('Vorschau wird berechnet …');
   try {
     const r = await fox.call('still', { info: me.info, opt, t: me.info.dur * $('#pos').value / 1000 });
     if (me === cur) {
       const a = new Image(), b = new Image(); await Promise.all([load(a, r.before), load(b, r.after)]);
       if (imgW !== r.W || imgH !== r.H) { const keepZoom = view && !view.fit && imgW; if (keepZoom) { const k = r.W / imgW; view.s /= k; } else view = null; imgW = r.W; imgH = r.H; }
-      $('#ib').src = r.before; $('#ia').src = r.after; $('#cmp').hidden = false; place(); me.seen = true;
+      $('#ib').src = r.before; $('#ia').src = r.after; $('#cmp').hidden = false; if (!L) $('#cmp').classList.remove('live'); place(); me.seen = true;
     }
   } catch (e) { toast(msg(e)); }
   stillBusy = false; busy(''); if (stillAgain) { stillAgain = false; doStill(); }
 }
+// ---------- Film laufen lassen, vorher und nachher gleichzeitig ----------
+const vid = document.createElement('video'); let L = null, liveCap = 1080, liveNo = 0, ton = mem('ton') !== false, liveT = 0, hinweis = false;
+const nowT = () => cur.info.dur * $('#pos').value / 1000;
+function liveUi() { $('#lv').querySelector('use').setAttribute('href', L ? '#stop' : '#play'); $('#lv span').textContent = L ? 'Anhalten' : 'Film abspielen'; $('#mu').querySelector('use').setAttribute('href', ton ? '#ton' : '#stumm'); $('#mu').setAttribute('aria-label', ton ? 'Ton aus' : 'Ton an'); $('#mu').title = ton ? 'Ton aus' : 'Ton an'; vid.muted = !ton;
+  $('#ta').textContent = !L ? 'Nachher' : L.res ? 'Nachher (fertiges Video)' : opt.ai === 'aus' ? 'Nachher' : 'Nachher (ohne KI)'; }
+function liveStop(still) { if (!L) return; L = null; liveNo++; clearTimeout(liveT); vid.pause(); vid.removeAttribute('src'); vid.load(); fox.call('liveStop').catch(() => {}); busy(''); liveUi(); if (still) preview(0); else $('#cmp').classList.remove('live'); }
+async function livePlay(t, again) {
+  if (!cur || !cur.info || running) return; const x = cur, no = ++liveNo, done = x.st === 'ok' && x.r, from = done ? x.r.from || 0 : 0, to = done && x.r.len ? from + x.r.len : x.info.dur;
+  if (t < from || t > to - 0.5) t = from; vid.pause(); L = { x, t, to, res: done ? x.r.out : '' }; liveUi(); busy('Film startet …');
+  let first = true;
+  try {
+    const s = await fox.call('liveStart', { info: x.info, opt, t, res: L.res, from, cap: liveCap }); if (no !== liveNo) return;
+    const ms = new MediaSource(); vid.src = URL.createObjectURL(ms); await new Promise(r => ms.addEventListener('sourceopen', r, { once: true })); URL.revokeObjectURL(vid.src); if (no !== liveNo) return;
+    const sb = ms.addSourceBuffer(s.mime), job = f => new Promise((r, j) => { sb.addEventListener('updateend', r, { once: true }); sb.addEventListener('error', () => j(new Error('Dieses Video lässt sich nicht live abspielen: ' + (vid.error ? vid.error.message : 'Puffer'))), { once: true }); f(); });
+    for (const c of ['#cb', '#ca']) { $(c).width = s.W; $(c).height = s.H; } const a = $('#cb').getContext('2d', { alpha: false }), b = $('#ca').getContext('2d', { alpha: false }); let stalls = 0;
+    const paint = () => {
+      if (no !== liveNo) return; a.drawImage(vid, 0, 0, s.W, s.H, 0, 0, s.W, s.H); b.drawImage(vid, 0, s.H, s.W, s.H, 0, 0, s.W, s.H);
+      if (first) { first = false; busy(''); if (imgW !== s.outW || imgH !== s.outH) { view = null; imgW = s.outW; imgH = s.outH; } $('#cmp').hidden = false; $('#cmp').classList.add('live'); place(); }
+      const n = t + vid.currentTime; $('#pos').value = n / x.info.dur * 1000; showTime(); if (n >= to - 0.02) return liveStop(true); vid.requestVideoFrameCallback(paint);
+    };
+    vid.requestVideoFrameCallback(paint); vid.onended = () => { if (no === liveNo) { $('#pos').value = Math.min(1000, to / x.info.dur * 1000); showTime(); liveStop(true); } };
+    // kommt der PC nicht hinterher, kleiner rechnen
+    vid.onwaiting = () => { if (no === liveNo && !first && ms.readyState === 'open' && ++stalls >= 3 && liveCap > 720) { liveCap = 720; livePlay(t + vid.currentTime); } };
+    vid.play().catch(() => {}); if (opt.ai !== 'aus' && !L.res && !hinweis) { hinweis = true; toast('Live siehst du alles außer der KI. Beim Anhalten rechnet die KI das Bild dazu.'); }
+    for (;;) {
+      if (no !== liveNo) return; const e = vid.buffered.length ? vid.buffered.end(vid.buffered.length - 1) : 0;
+      if (e - vid.currentTime > 6) { if (vid.currentTime > 20 && vid.buffered.start(0) < vid.currentTime - 15) await job(() => sb.remove(0, vid.currentTime - 8)); await new Promise(r => setTimeout(r, 150)); continue; }
+      const r = await fox.call('livePull', { id: s.id }); if (no !== liveNo || r.gone) return;
+      if (r.end) { if (!vid.buffered.length) throw new Error('Dieses Video lässt sich nicht live abspielen' + (r.err ? ' (' + r.err.trim().split('\n').pop().slice(0, 160) + ')' : '')); ms.endOfStream(); return; }
+      await job(() => sb.appendBuffer(r.d));
+    }
+  } catch (e) { if (no !== liveNo) return; if (first && !again) return livePlay(t, true); liveStop(true); toast(msg(e)); }
+}
+$('#lv').onclick = () => { if (L) liveStop(true); else livePlay(nowT()); };
+$('#mu').onclick = () => { ton = !ton; keep('ton', ton); liveUi(); };
+addEventListener('keydown', e => { if (e.code === 'Space' && !/^(BUTTON|INPUT)$/.test(e.target.tagName) && !$('#dlg').open && cur && !running) { e.preventDefault(); $('#lv').click(); } });
+liveUi();
 const showTime = () => { if (cur && cur.info) $('#time').textContent = clock(cur.info.dur * $('#pos').value / 1000) + ' / ' + clock(cur.info.dur); };
 
 // ---------- Videos ----------
@@ -214,31 +251,33 @@ async function add(files) {
   if (!stillBusy) busy('');
 }
 function select(x) {
-  if (!x.info || running) return; const nu = x !== cur; cur = x; if (nu) { view = null; imgW = 0; $('#cmp').hidden = true; if (!x.light) x.light = Object.assign({}, x.auto); LIGHT.forEach(k => { opt[k] = x.light[k]; }); }
+  if (!x.info || running) return; const nu = x !== cur; if (nu) liveStop(); cur = x; if (nu) { view = null; imgW = 0; $('#cmp').hidden = true; if (!x.light) x.light = Object.assign({}, x.auto); LIGHT.forEach(k => { opt[k] = x.light[k]; }); }
   showTime(); draw(); preview(0);
 }
 $('#list').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const x = items.find(q => q.id === +b.closest('.it').dataset.id); if (!x) return;
   const a = b.dataset.a; if (a === 'sel') select(x); else if (a === 'play' || a === 'show') fox.call(a, { file: x.r.out }).catch(q => toast(msg(q)));
-  else if (a === 'del') { items = items.filter(q => q !== x); if (x === cur && !running) { cur = null; $('#cmp').hidden = true; const n = items.find(q => q.info); if (n) select(n); } draw(); }
+  else if (a === 'del') { items = items.filter(q => q !== x); if (x === cur && !running) { liveStop(); cur = null; $('#cmp').hidden = true; const n = items.find(q => q.info); if (n) select(n); } draw(); }
 };
 const pick = () => fox.call('pick').then(r => add(r.files)).catch(e => toast(msg(e))); $('#add').onclick = $('#pick').onclick = pick;
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('over'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); add(Array.from(e.dataTransfer.files).map(fox.pathOf)); }); fox.on('files', add);
 
 // ---------- Regler ----------
-function changed(k) { if (LIGHT.includes(k)) { if (cur) cur.light = Object.fromEntries(LIGHT.map(q => [q, opt[q]])); } else keep('opt', Object.fromEntries(KEEP.map(q => [q, opt[q]]))); items.forEach(x => { if (x.st === 'ok' && (x === cur || !LIGHT.includes(k))) x.st = ''; }); draw(); preview(); }
+// Regler bewegt, waehrend der Film laeuft: an derselben Stelle neu ansetzen
+function liveAgain() { clearTimeout(liveT); liveT = setTimeout(() => { if (L) livePlay(nowT()); }, 300); }
+function changed(k) { if (LIGHT.includes(k)) { if (cur) cur.light = Object.fromEntries(LIGHT.map(q => [q, opt[q]])); } else keep('opt', Object.fromEntries(KEEP.map(q => [q, opt[q]]))); items.forEach(x => { if (x.st === 'ok' && (x === cur || !LIGHT.includes(k))) x.st = ''; }); draw(); if (L) liveAgain(); else preview(); }
 document.querySelectorAll('.seg').forEach(s => { s.onclick = e => { const b = e.target.closest('button'); if (b && !b.disabled) { opt[s.dataset.k] = s.dataset.k === 'noise' ? +b.dataset.v : b.dataset.v; changed(s.dataset.k); } }; });
 for (const k of ['ki', 'sharp'].concat(LIGHT)) $('#' + k).oninput = e => { opt[k] = +e.target.value; changed(k); };
 $('#auto').onclick = () => { LIGHT.forEach(k => { opt[k] = cur.auto[k]; }); changed('bright'); toast(LIGHT.some(k => opt[k]) ? 'Licht und Farben angepasst' : 'Licht und Farben sind schon gut'); };
-$('#pos').oninput = () => { showTime(); preview(); };
+$('#pos').oninput = () => { showTime(); if (L) liveAgain(); else preview(); };
 
 // ---------- Rechnen ----------
 fox.on('progress', p => { if (running) { running.p = p; list(); } });
 let stop = false;
 async function one1(x, extra) {
-  running = x; x.st = 'run'; x.p = null; x.test = !!extra; draw(); busy(extra ? 'Test wird berechnet …' : 'Video wird verbessert …');
-  try { x.r = await fox.call('render', { info: x.info, opt: Object.assign({}, opt, x.light || x.auto, extra) }); x.st = 'ok'; }
+  liveStop(); running = x; x.st = 'run'; x.p = null; x.test = !!extra; draw(); busy(extra ? 'Test wird berechnet …' : 'Video wird verbessert …');
+  try { x.r = await fox.call('render', { info: x.info, opt: Object.assign({}, opt, x.light || x.auto, extra) }); x.r.from = extra ? extra.from : 0; x.r.len = extra ? extra.len : 0; x.st = 'ok'; }
   catch (e) { if (/^§|: §/.test(e.message) || stop) x.st = ''; else { x.st = 'err'; x.err = msg(e); } }
   running = null; busy(''); draw();
 }
@@ -249,7 +288,7 @@ $('#go').onclick = async () => {
   items.forEach(x => { if (x.st === 'wait') x.st = ''; }); draw(); if (cur && !cur.seen) preview(0);
   const t = stop ? 'Abgebrochen' : bad ? bad + (bad > 1 ? ' Videos haben' : ' Video hat') + ' nicht geklappt' : n > 1 ? n + ' Videos sind fertig' : 'Dein Video ist fertig'; toast(t); if (!stop) fox.call('notify', { text: t });
 };
-$('#test').onclick = async () => { stop = false; const i = cur.info, from = Math.max(0, Math.min(i.dur - 5, i.dur * $('#pos').value / 1000)), x = cur; await one1(x, { from, len: 5 }); if (x.st === 'ok') { toast('Test fertig. Schau ihn dir an.'); fox.call('notify', { text: 'Der Test ist fertig' }); } };
+$('#test').onclick = async () => { stop = false; const i = cur.info, from = Math.max(0, Math.min(i.dur - 5, i.dur * $('#pos').value / 1000)), x = cur; await one1(x, { from, len: 5 }); if (x.st === 'ok') { toast('Test fertig. Mit „Film abspielen“ siehst du vorher und nachher nebeneinander.'); fox.call('notify', { text: 'Der Test ist fertig' }); } };
 
 // ---------- Einstellungen ----------
 function showHw(h) {
