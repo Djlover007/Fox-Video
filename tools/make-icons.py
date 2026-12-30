@@ -67,3 +67,14 @@ def render(size, mode):
 render(512, 'square').save('icon.png')
 render(256, 'square').save('icon.ico', sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
 print('Fuchs-Icons erzeugt')
+
+# Handy: make-icons.py ORDNER legt die Android-Icons an
+import os
+import sys
+if len(sys.argv) > 1:
+    for k, (legacy, fg) in {'mdpi': (48, 108), 'hdpi': (72, 162), 'xhdpi': (96, 216), 'xxhdpi': (144, 324), 'xxxhdpi': (192, 432)}.items():
+        p = sys.argv[1] + '/mipmap-' + k
+        os.makedirs(p, exist_ok=True)
+        render(legacy, 'square').save(p + '/ic_launcher.png')
+        render(legacy, 'round').save(p + '/ic_launcher_round.png')
+        render(fg, 'fg').save(p + '/ic_launcher_foreground.png')

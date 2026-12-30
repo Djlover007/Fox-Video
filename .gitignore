@@ -2,3 +2,9 @@ node_modules/
 bin/
 dist/
 repo.json
+handy/www/
+handy/android/
+handy/icons/
+handy/node_modules/
+handy/package-lock.json
+handy/*.apk
