@@ -69,6 +69,8 @@ final class LiveDialog extends Dialog {
     private boolean ended;
     private String err;
     private long lastRedraw;
+    private int step = 1;
+    private final Runnable redraw = this::redraw;
     private int frames;
 
     LiveDialog(Activity act, String file, Plan plan, double t, String res, double from, double to, int w, int hh, boolean noAi, Done done) {
@@ -269,15 +271,21 @@ final class LiveDialog extends Dialog {
         split = Math.max(0, Math.min(1, v));
         if (fx != null) {
             fx.split = split;
-            long n = System.currentTimeMillis();
-            if (!a.isPlaying() && n - lastRedraw > 120) {
-                lastRedraw = n;
-                a.seekTo(a.getCurrentPosition()); // angehaltenes Bild neu zeichnen
-            }
+            h.removeCallbacks(redraw);
+            h.postDelayed(redraw, Math.max(0, 120 - (System.currentTimeMillis() - lastRedraw)));
         } else {
             clip();
         }
         line.invalidate();
+    }
+
+    /** Angehaltenes Bild mit der neuen Trennlinie zeichnen. Ein Sprung an exakt dieselbe Stelle wuerde ignoriert, darum 1 ms hin und her. */
+    private void redraw() {
+        lastRedraw = System.currentTimeMillis();
+        if (!a.getPlayWhenReady() || ended) {
+            a.seekTo(Math.max(0, a.getCurrentPosition() + step));
+            step = -step;
+        }
     }
 
     private void clip() {
