@@ -42,6 +42,10 @@ final class Fx {
         + " float k = y + sh * (y - (ln + ls + le + lw) * 0.25); float r = (hi - lo) * 0.25; c += clamp(k, lo - r, hi + r) - y;\n"
         + " c = pow(clamp(c, 0.0, 1.0), vec3(gam)); c = (c - 0.5) * con + 0.5; c = mix(vec3(l(c)), c, sat); gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0); }";
 
+    private static final String F_SPLIT = HEAD + "uniform sampler2D hist; uniform float s;\n"
+        + "void main(){ gl_FragColor = v.x < s ? texture2D(t, v) : texture2D(hist, v); }";
+    private int pSplit;
+
     private final Context ctx;
     private final Plan plan;
     private final boolean flipAi;
@@ -50,7 +54,7 @@ final class Fx {
     private int pBox;
     private int pCubic;
     private int pLook;
-    private final int[][] tex = new int[5][]; // {Textur, FBO, b, h}
+    private final int[][] tex = new int[7][]; // {Textur, FBO, b, h}
     private int hist = -1;
     private int cur;
     private int aiTex;
@@ -162,7 +166,9 @@ final class Fx {
     boolean run(int src, int w, int h, int fbo, boolean video) {
         if (pLook == 0) {
             pNoise = program(F_NOISE);
-            pBox = program(F_BOX);
+            if (pBox == 0) {
+                pBox = program(F_BOX);
+            }
             pCubic = program(F_CUBIC);
             pLook = program(F_LOOK);
         }
@@ -253,6 +259,37 @@ final class Fx {
         GLES20.glDeleteProgram(p);
     }
 
+    /** Laufender Film: links von split das Original, rechts das Ergebnis. */
+    void live(int src, int w, int h, int fbo, float split, boolean video) {
+        if (pSplit == 0) {
+            pSplit = program(F_SPLIT);
+        }
+        if (Math.min(w, h) > Math.min(plan.outW, plan.outH)) { // sehr grosse Filme erst verkleinern, sonst ruckelt es
+            if (pBox == 0) {
+                pBox = program(F_BOX);
+            }
+            int[] k = target(6, plan.outW, plan.outH);
+            begin(pBox, src, w, h, k[1], plan.outW, plan.outH, false);
+            set(pBox, "step2", 1f / plan.outW, 1f / plan.outH);
+            draw();
+            src = k[0];
+            w = plan.outW;
+            h = plan.outH;
+        }
+        int[] b = target(4, plan.outW, plan.outH);
+        run(src, w, h, b[1], video);
+        int[] a = target(5, plan.outW, plan.outH);
+        begin(pCubic, src, w, h, a[1], plan.outW, plan.outH, false);
+        draw();
+        begin(pSplit, a[0], plan.outW, plan.outH, fbo, plan.outW, plan.outH, false);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, b[0]);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(pSplit, "hist"), 1);
+        set(pSplit, "s", split);
+        draw();
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+    }
+
     ByteBuffer aiResult() {
         return plan.useAi() ? out : null;
     }
@@ -268,6 +305,9 @@ final class Fx {
             for (int p : new int[] {pNoise, pBox, pCubic, pLook}) {
                 GLES20.glDeleteProgram(p);
             }
+        }
+        if (pSplit != 0) {
+            GLES20.glDeleteProgram(pSplit);
         }
         in = null;
         out = null;

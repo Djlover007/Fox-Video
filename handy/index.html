@@ -42,7 +42,7 @@ main{flex:1;overflow-y:auto;padding:4px 14px 18px;display:flex;flex-direction:co
 .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;background:var(--surface);border:1.5px solid transparent;border-radius:15px;padding:9px 9px 9px 14px;min-height:62px}.it.sel{border-color:var(--accent)}
 .it .n{border:0;background:none;padding:0;text-align:left;min-width:0;min-height:42px}.it .n b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .it small{color:var(--muted);font-variant-numeric:tabular-nums;display:block;font-size:13.5px}.it small.good{color:var(--good);font-weight:600}.it small.bad{color:var(--bad)}.it .a{display:flex;gap:6px}.it .btn.ic{width:44px;min-height:44px}
-.it .more{grid-column:1/-1;display:flex;gap:8px}.it .more .btn{flex:1}
+.it .more{grid-column:1/-1;display:flex;gap:8px}.it .more .btn{flex:1;padding:10px 6px;font-size:14.5px;gap:6px}
 .prog{grid-column:1/-1;height:7px;border-radius:4px;background:var(--surface2);overflow:hidden}.prog i{display:block;height:100%;background:var(--accent);transition:width .3s}
 #ctl{display:flex;flex-direction:column;gap:18px}#ctl[inert]{opacity:.5}
 .g>.l{display:flex;justify-content:space-between;font-weight:700;margin-bottom:7px}.g .l output{color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums}
@@ -76,7 +76,7 @@ dialog h2{font:800 23px/1.2 var(--disp);margin:0 0 14px}.r{display:flex;align-it
   <div id="cmp" hidden><div class="lay"><img id="ib" alt="Vorher"></div><div class="lay" id="la"><img id="ia" alt="Nachher"></div><span class="tag" style="left:10px">Vorher</span><span class="tag" style="right:10px">Nachher</span><button id="bar" role="slider" aria-label="Vorher und Nachher vergleichen" aria-valuemin="0" aria-valuemax="100"><span><svg class="i"><use href="#lr"/></svg></span></button></div>
   <div id="busy" hidden><i class="spin"></i><span></span></div>
 </div>
-<div class="tools" id="tools" hidden><input type="range" id="pos" min="0" max="1000" value="300" aria-label="Stelle im Video"><span class="time" id="time"></span><button class="btn" id="zoom">1:1</button></div>
+<div class="tools" id="tools" hidden><button class="btn pri ic" id="lv" aria-label="Film abspielen: vorher und nachher"><svg class="i"><use href="#play"/></svg></button><input type="range" id="pos" min="0" max="1000" value="300" aria-label="Stelle im Video"><span class="time" id="time"></span><button class="btn" id="zoom">1:1</button></div>
 <main><div id="list" aria-label="Videos"></div>
   <div id="ctl" inert>
     <div class="g"><div class="l">Größe</div><div class="seg" data-k="size"><button data-v="orig">Original</button><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="1440">1440p</button></div><small id="dim"></small></div>
@@ -124,7 +124,7 @@ function secs(i, sec) { // Schaetzung aus dem Geschwindigkeitstest
 // ---------- Anzeige ----------
 function draw() {
   const i = cur && cur.info, lock = !i || !!running; document.body.classList.toggle('leer', !items.length);
-  $('#ctl').inert = lock; $('#drop').hidden = !!items.length; $('#tools').hidden = !i; $('#pos').disabled = !!running;
+  $('#ctl').inert = lock; $('#drop').hidden = !!items.length; $('#tools').hidden = !i; $('#pos').disabled = $('#lv').disabled = !!running;
   document.querySelectorAll('.seg').forEach(s => s.querySelectorAll('button').forEach(b => {
     b.setAttribute('aria-pressed', String(opt[s.dataset.k]) === b.dataset.v); if (s.dataset.k === 'ai') b.disabled = !!hw && !hw.ai && b.dataset.v !== 'aus';
     if (s.dataset.k === 'size' && i) b.disabled = b.dataset.v !== 'orig' && +b.dataset.v <= short(i) - 8;
@@ -144,7 +144,7 @@ function list() {
     let s = '', c = '', a = '', m = '';
     if (x.st === 'load') s = x.conv === undefined ? 'Wird gelesen …' : 'Altes Format, wird umgewandelt · ' + x.conv + ' %'; else if (x.st === 'wait') s = 'Wartet'; else if (x.st === 'err') { s = esc(x.err); c = 'bad'; }
     else if (x.st === 'run') s = x.p ? Math.floor(x.p.pct) + ' %' + (x.p.eta >= 0 ? ' · noch ' + clock(x.p.eta) : '') + ' · ' + x.p.fps.toFixed(1).replace('.', ',') + ' Bilder/s' : 'Startet …';
-    else if (x.st === 'ok') { s = (x.test ? 'Test fertig' : 'Fertig') + ' · ' + mb(x.r.size) + ' · in ' + clock(x.r.secs) + (x.r.mute && x.info.audio ? ' · ohne Ton' : ''); c = 'good'; m = '<div class="more"><button class="btn" data-a="play"><svg class="i"><use href="#play"/></svg>Ansehen</button><button class="btn" data-a="share"><svg class="i"><use href="#share"/></svg>Teilen</button></div>'; }
+    else if (x.st === 'ok') { s = (x.test ? 'Test fertig' : 'Fertig') + ' · ' + mb(x.r.size) + ' · in ' + clock(x.r.secs) + (x.r.mute && x.info.audio ? ' · ohne Ton' : ''); c = 'good'; m = '<div class="more"><button class="btn" data-a="play"><svg class="i"><use href="#play"/></svg>Ansehen</button><button class="btn" data-a="cmp"><svg class="i"><use href="#lr"/></svg>Vergleichen</button><button class="btn" data-a="share"><svg class="i"><use href="#share"/></svg>Teilen</button></div>'; }
     else s = x.info.dw + ' × ' + x.info.dh + ' · ' + clock(x.info.dur) + ' · ' + mb(x.info.size);
     if (x.st !== 'run') a = '<button class="btn ic" data-a="del" aria-label="Aus der Liste nehmen"><svg class="i"><use href="#x"/></svg></button>';
     return '<div class="it' + (x === cur ? ' sel' : '') + '" data-id="' + x.id + '"><button class="n" data-a="sel"><b>' + esc(x.name) + '</b><small class="' + c + '">' + s + '</small></button><div class="a">' + a + '</div>' + m + (x.st === 'run' || (x.st === 'load' && x.conv !== undefined) ? '<div class="prog"><i style="width:' + (x.st === 'load' ? x.conv : x.p ? x.p.pct : 0) + '%"></i></div>' : '') + '</div>';
@@ -187,6 +187,14 @@ async function doStill() {
   } catch (e) { if (!/^§/.test(e.message)) { toast(msg(e)); log('Vorschau', msg(e)); } }
   stillBusy = false; busy(''); if (stillAgain) { stillAgain = false; doStill(); }
 }
+// ---------- Film laufen lassen, vorher und nachher gleichzeitig ----------
+let hinweis = false;
+$('#lv').onclick = async () => {
+  if (!cur || !cur.info || running) return; const x = cur, d = x.st === 'ok' && x.r, b = $('#lv'); b.disabled = true;
+  if (opt.ai !== 'aus' && !d && !hinweis) { hinweis = true; toast('Live siehst du alles außer der KI.'); }
+  try { const r = await V.live({ file: x.info.file, dur: x.info.dur, dw: x.info.dw, dh: x.info.dh, t: x.info.dur * $('#pos').value / 1000, opt, res: d ? x.r.out : '', from: d ? x.r.from || 0 : 0, len: d ? x.r.len || 0 : 0 }); if (x === cur) { $('#pos').value = r.t / x.info.dur * 1000; showTime(); preview(0); } }
+  catch (e) { toast(msg(e)); log('Live', msg(e), x.name); } b.disabled = !!running;
+};
 const showTime = () => { if (cur && cur.info) $('#time').textContent = clock(cur.info.dur * $('#pos').value / 1000) + ' / ' + clock(cur.info.dur); };
 
 // ---------- Videos ----------
@@ -206,7 +214,7 @@ function select(x) {
 }
 $('#list').onclick = e => {
   const b = e.target.closest('[data-a]'); if (!b) return; const x = items.find(q => q.id === +b.closest('.it').dataset.id); if (!x) return;
-  const a = b.dataset.a; if (a === 'sel') select(x); else if (a === 'play' || a === 'share') V[a]({ file: x.r.out }).catch(q => toast(msg(q)));
+  const a = b.dataset.a; if (a === 'sel') select(x); else if (a === 'cmp') { select(x); $('#lv').onclick(); } else if (a === 'play' || a === 'share') V[a]({ file: x.r.out }).catch(q => toast(msg(q)));
   else if (a === 'del') { items = items.filter(q => q !== x); V.drop({ src: x.file, file: x.info ? x.info.file : '' }); if (x === cur && !running) { cur = null; $('#cmp').hidden = true; const n = items.find(q => q.info); if (n) select(n); } draw(); }
 };
 const pick = () => V.pick().then(r => add(r.files)).catch(e => toast(msg(e))); $('#add').onclick = $('#pick').onclick = pick;
@@ -230,7 +238,7 @@ async function rend(x, extra) {
 }
 async function one1(x, extra) {
   running = x; x.st = 'run'; x.p = null; x.test = !!extra; draw(); busy(extra ? 'Test wird berechnet …' : 'Video wird verbessert …'); $('main').scrollTop = 0;
-  try { x.r = await rend(x, extra); x.st = 'ok'; log('Fertig', x.r, opt); }
+  try { x.r = await rend(x, extra); x.r.from = extra ? extra.from : 0; x.r.len = extra ? extra.len : 0; x.st = 'ok'; log('Fertig', x.r, opt); }
   catch (e) { if (/^§/.test(e.message) || stop) x.st = ''; else { x.st = 'err'; x.err = msg(e); log('Fehler', x.err, opt, x.info.dw + 'x' + x.info.dh); } }
   running = null; busy(''); draw();
 }
@@ -241,7 +249,7 @@ $('#go').onclick = async () => {
   items.forEach(x => { if (x.st === 'wait') x.st = ''; }); draw(); if (cur && !cur.seen) preview(0);
   const t = stop ? 'Abgebrochen' : bad ? bad + (bad > 1 ? ' Videos haben' : ' Video hat') + ' nicht geklappt' : n > 1 ? n + ' Videos sind fertig' : 'Dein Video ist fertig'; toast(t); if (!stop) V.done({ text: t });
 };
-$('#test').onclick = async () => { stop = false; const x = cur, i = x.info, from = Math.max(0, Math.min(i.dur - 5, i.dur * $('#pos').value / 1000)); await one1(x, { from, len: 5 }); if (x.st === 'ok') { toast('Test fertig. Schau ihn dir an.'); V.done({ text: 'Der Test ist fertig' }); } };
+$('#test').onclick = async () => { stop = false; const x = cur, i = x.info, from = Math.max(0, Math.min(i.dur - 5, i.dur * $('#pos').value / 1000)); await one1(x, { from, len: 5 }); if (x.st === 'ok') { toast('Test fertig. Tippe auf „Vergleichen“.'); V.done({ text: 'Der Test ist fertig' }); } };
 
 // ---------- Einstellungen ----------
 const mp = r => (r / 1e6).toFixed(2).replace('.', ',') + ' Mio. Bildpunkte/s';

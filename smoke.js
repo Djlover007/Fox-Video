@@ -35,6 +35,13 @@ module.exports = async x => {
       }
       ok('Formate MPG MTS TS VOB AVI WMV MOV MKV FLV', !bad2.length, bad2.join(', '));
     }
+    // Film live: Filter, Regler waehrenddessen, dann fertiges Video gegen Original
+    const px = c => ui('(function(){var c=$("' + c + '"),d=c.getContext("2d").getImageData(0,0,c.width,c.height).data,s=0;for(var i=0;i<d.length;i+=40)s+=d[i]+d[i+1]+d[i+2];return s/(d.length/40)/3})()');
+    await ui('liveStop();opt.ai="aus";opt.bright=60;changed("bright");$("#pos").value=0;$("#lv").click();0');
+    ok('Film laeuft', await until('L&&$("#cmp").classList.contains("live")&&vid.currentTime>0.3', 30000), await ui('$("#toast").textContent')); const p1 = await px('#cb'), p2 = await px('#ca'); ok('Live: nachher ist heller', p2 > p1 + 8, [p1, p2]); await shot('8-live');
+    await ui('$("#pos").value=0;opt.bright=0;opt.sharp=0;opt.noise=0;changed("bright");0'); await sleep(400); ok('Regler im laufenden Film', await until('L&&vid.currentTime>0.2', 30000)); const p3 = await px('#cb'), p4 = await px('#ca'); ok('Live: ohne Aenderung gleich', Math.abs(p3 - p4) < 4, [p3, p4]);
+    await until('!L||vid.currentTime>1', 15000); await ui('liveStop(true);0'); ok('Angehalten', await until('!stillBusy&&!$("#cmp").classList.contains("live")', 60000));
+    if (!process.env.FOX_CLIP) { await ui('$("#go").click();0'); await until('!running&&items[0].st==="ok"', 60000); await ui('$("#pos").value=100;$("#lv").click();0'); ok('Fertiges Video im Vergleich', await until('L&&L.res&&vid.currentTime>0.2', 30000), await ui('$("#ta").textContent+$("#toast").textContent')); await ui('liveStop(true);0'); }
     await ui('$("#set").click();0'); await sleep(500); await shot('7-einstellungen'); ok('Einstellungen', await ui('$("#dlg").open'));
     ok('Keine Fehler in der Oberflaeche', !errs.length, errs.join(' || '));
   } catch (e) { ok('Ablauf', false, e.stack); }

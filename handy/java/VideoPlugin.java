@@ -76,6 +76,7 @@ public class VideoPlugin extends Plugin {
     private volatile PluginCall job;
     private long lastTick;
     private int stillNo;
+    private LiveDialog film;
     private final java.util.Set<String> dropped = Collections.synchronizedSet(new java.util.HashSet<>());
 
     // ---------------- Videos hereinholen ----------------
@@ -438,6 +439,44 @@ public class VideoPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    // ---------------- Film laufen lassen ----------------
+    @PluginMethod
+    public void live(final PluginCall c) {
+        if (job != null || film != null) {
+            c.reject("Warte, bis das Video fertig ist.");
+            return;
+        }
+        final double dur = c.getDouble("dur", 0.0);
+        final double from = c.getDouble("from", 0.0);
+        final double len = c.getDouble("len", 0.0);
+        final Plan p = Plan.of(c.getObject("opt", new JSObject()));
+        final boolean noAi = p.useAi();
+        getActivity().runOnUiThread(() -> {
+            try {
+                film = new LiveDialog(getActivity(), c.getString("file", ""), p, c.getDouble("t", 0.0), c.getString("res", ""), from, len > 0 ? Math.min(dur, from + len) : dur, c.getInt("dw", 0), c.getInt("dh", 0), noAi, (t, err) -> {
+                    film = null;
+                    if (err != null) {
+                        c.reject(err);
+                    } else {
+                        c.resolve(new JSObject().put("t", t));
+                    }
+                });
+                film.show();
+            } catch (Throwable e) {
+                film = null;
+                c.reject(text(e));
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        if (film != null) {
+            film.pause();
+        }
     }
 
     // ---------------- Ganzes Video ----------------

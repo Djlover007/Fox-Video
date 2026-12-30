@@ -70,6 +70,8 @@ function outFile(info, test) {
   for (let n = 2; fs.existsSync(f); n++) f = b + ' ' + n + '.mp4';
   return f;
 }
+let live = null;
+function liveEnd() { const l = live; live = null; if (l) try { l.p.kill('SIGKILL'); l.p.stdout.destroy(); } catch (e) {} }
 const mine = f => { if (!made.has(f)) throw new Error('Unbekannte Datei'); return f; };
 
 const api = {
@@ -82,7 +84,7 @@ const api = {
     return Object.assign(r, { before: pathToFileURL(r.before).href, after: pathToFileURL(r.after).href });
   },
   async render(a) {
-    stopped = false; let tries = 1; const out = outFile(a.info, a.opt.len > 0), b = powerSaveBlocker.start('prevent-app-suspension'); busy++;
+    liveEnd(); stopped = false; let tries = 1; const out = outFile(a.info, a.opt.len > 0), b = powerSaveBlocker.start('prevent-app-suspension'); busy++;
     try { const r = await safe('render', n => { tries = n; return { info: a.info, opt: Object.assign({}, a.opt, { nr: n > 1 ? n : '' }), out }; }); made.add(r.out); log('Fertig', r); return r; } catch (e) { log('Fehler', e.message); throw e; } finally {
       if (tries > 1) setTimeout(() => { for (let n = 1; n < tries; n++) try { fs.rmSync(out.replace(/\.mp4$/i, '') + '.teil' + (n > 1 ? n : '') + '.mp4', { force: true }); } catch (e) {} }, SMOKE ? 300 : 4000);
       busy--; powerSaveBlocker.stop(b); if (win) win.setProgressBar(-1); }
@@ -92,6 +94,23 @@ const api = {
     const ps = "(Get-Item $env:SystemRoot\\System32\\msvcp140.dll).VersionInfo.FileVersion; (Get-CimInstance Win32_VideoController | % { $_.Name + ' ' + $_.DriverVersion }) -join ', '";
     const sys = process.platform !== 'win32' ? '' : await new Promise(r => require('child_process').execFile('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 15000 }, (e, o) => r(String(o || e).trim().replace(/\s*\r?\n\s*/g, ' · '))));
     let t = ''; try { t = fs.readFileSync(logFile, 'utf8').slice(-12000); } catch (e) {} clipboard.writeText('Fox Video ' + app.getVersion() + ' · Windows ' + os.release() + ' · ' + String((os.cpus()[0] || {}).model).trim() + '\nLaufzeit und Grafik: ' + sys + '\n' + t); return {}; },
+  // ---- Live-Vergleich: ffmpeg liefert, das Fenster holt sich die Stuecke ab ----
+  liveStart(a) {
+    liveEnd(); if (busy) throw new Error('Warte, bis das Video fertig ist.');
+    const l = require('./video').live(a.info, a.opt, Math.max(0, +a.t || 0), a.res ? mine(a.res) : '', +a.from || 0, a.cap === 720 ? 720 : 1080);
+    const p = spawn(FFMPEG, l.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }), me = live = { id: ++tag, p, err: '', end: false };
+    p.stderr.on('data', d => { me.err = (me.err + d).slice(-2000); }); p.on('error', e => { me.err += e.message; me.end = true; }); p.stdout.on('end', () => { me.end = true; }); p.stdout.on('error', () => { me.end = true; });
+    return { id: me.id, W: l.W, H: l.H, outW: l.outW, outH: l.outH, mime: l.mime };
+  },
+  async livePull(a) {
+    for (;;) {
+      const l = live; if (!l || l.id !== a.id) return { gone: true };
+      const d = l.p.stdout.read(); if (d) return { d };
+      if (l.end) { if (l.err) log('Live', l.err.slice(-400)); return { end: true, err: l.err }; }
+      await new Promise(r => { const f = () => { l.p.stdout.off('readable', f); l.p.stdout.off('end', f); clearTimeout(t); r(); }, t = setTimeout(f, 500); l.p.stdout.on('readable', f); l.p.stdout.on('end', f); });
+    }
+  },
+  liveStop() { liveEnd(); return {}; },
   play: a => shell.openPath(mine(a.file)).then(() => ({})),
   show(a) { shell.showItemInFolder(mine(a.file)); return {}; },
   notify(a) { if (win && !win.isFocused() && Notification.isSupported()) { const n = new Notification({ title: 'Fox Video', body: String(a.text), icon: path.join(__dirname, 'icon.png') }); n.on('click', () => { win.show(); win.focus(); }); n.show(); } return {}; },
@@ -138,7 +157,7 @@ if (!SMOKE && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (e, argv) => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); const f = fromArgs(argv); if (f.length) emit('files', f); } });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { if (wk) wk.kill(); try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {} });
+  app.on('will-quit', () => { liveEnd(); if (wk) wk.kill(); try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {} });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     ipcMain.handle('fox', async (e, m, a) => {

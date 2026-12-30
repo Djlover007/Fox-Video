@@ -283,4 +283,22 @@ async function render(i, o, out, ai, onProgress, ctl) {
     kill(); await Promise.all(kids.map(k => k.end)); try { fs.unlinkSync(part); } catch (x) {} throw ctl.stopped ? new Stopped() : e;
   }
 }
-module.exports = { setFfmpeg, run, probe, plan, auto, AI, still, render };
+// ---------------- Live: Film laeuft, oben vorher, unten nachher in einem Bild ----------------
+/** ffmpeg-Aufruf fuer die laufende Vorschau. res: fertiges Video zum Vergleichen, sonst die Filter (ohne KI). */
+function live(i, o, t, res, from, cap) {
+  const p = plan(i, Object.assign({}, o, { ai: 'aus' })), k = Math.min(1, cap / Math.min(p.W, p.H)), W = even(p.W * k), H = even(p.H * k), c = ['fps=fps=' + i.rate + ':start_time=0'];
+  if (i.inter) c.unshift('bwdif=mode=send_frame:deint=interlaced');
+  if (i.hdr) c.push('zscale=t=linear:npl=100', 'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=hable:desat=0', 'zscale=t=bt709:m=bt709:r=tv', 'format=yuv420p');
+  const size = m => 'scale=' + W + ':' + H + ':flags=lanczos+accurate_rnd+full_chroma_int:in_color_matrix=' + m + ':out_color_matrix=bt709:out_range=tv,setsar=1', m = i.hdr ? 'bt709' : i.matrix;
+  let g;
+  if (res) g = '[0:V:0]' + c.join(',') + ',' + size(m) + ',format=yuv420p[a];[1:V:0]fps=fps=' + i.rate + ':start_time=0,' + size('bt709') + ',format=yuv420p[b]';
+  else {
+    const n = []; if (p.noise > 1) n.push('format=yuv420p', 'deblock=filter=' + (p.noise > 2 ? 'strong' : 'weak') + ':block=8'); if (p.noise) n.push('hqdn3d=' + HQ[p.noise].join(':'));
+    g = '[0:V:0]' + c.join(',') + ',split[x][y];[x]' + size(m) + ',format=yuv420p[a];[y]' + n.concat(size(m), post({ W, H }, o).replace(/^scale=[^,]*,/, '')).join(',') + ',format=yuv420p[b]';
+  }
+  const gop = String(Math.max(1, Math.round(i.fps))), args = ['-hide_banner', '-loglevel', 'error', '-nostdin'].concat(seek(t, 0), ['-i', i.file], res ? seek(Math.max(0, t - from), 0).concat(['-i', res]) : [],
+    ['-filter_complex', g + ';[a][b]vstack=shortest=1[v]', '-map', '[v]', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '17', '-g', gop, '-pix_fmt', 'yuv420p'], TAGS,
+    ['-c:a', 'aac', '-ac', '2', '-ar', '48000', '-b:a', '160k', '-shortest', '-movflags', '+frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '250000', '-f', 'mp4', '-']);
+  return { args, W, H, outW: p.W, outH: p.H, mime: 'video/mp4; codecs="avc1.640034' + (i.audio ? ', mp4a.40.2' : '') + '"' };
+}
+module.exports = { live, setFfmpeg, run, probe, plan, auto, AI, still, render };
